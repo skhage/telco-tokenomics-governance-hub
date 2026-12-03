@@ -1,0 +1,30 @@
+# Lakelink Mobile AI Tokenomics and Model Governance Hub
+# Declarative Automation Bundle root. Resource definitions go in bundle/resources/*.yml
+# and are added by the owning persona (@devops wires them in).
+# Data source: real Unity Gateway usage only (no synthetic data, no budgets).
+
+bundle:
+  name: lakelink-mobile-tokenomics-governance-hub
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for project objects (D-CATALOG)
+    default: cdm_tmforum
+  schema:
+    description: Project schema for views and metric views
+    default: tokenomics
+  shared_inference_schema:
+    description: Schema for masked views over Unity Gateway telemetry
+    default: shared_inference
+
+# Uncomment once the first resource file exists:
+# include:
+#   - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+    presets:
+      tags:
+        telco_project: tokenomics_governance_hub

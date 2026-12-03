@@ -224,3 +224,6 @@ __marimo__/
 
 # Databricks Genie space assets (not supported by Git folders)
 *.geniespace.json
+
+# Declarative Automation Bundle local state
+.databricks/
