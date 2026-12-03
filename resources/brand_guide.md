@@ -1,0 +1,112 @@
+# Lakelink Mobile Brand and Booth-Readability Guide
+
+Owner: @designer. Status: BINDING for every dashboard, Genie space, app and notebook output in the Lakelink Mobile AI Tokenomics and Model Governance Hub (task S0-DESIGN-BRAND, 2026-12-03).
+Applies to: S2-DASHBOARD ("Lakelink Mobile AI FinOps Command Center"), S3-ROUTING-APP, S3 guardrails cells, S4 landing page, S5 backup slides. @designer reviews against this file in S2-DESIGN-DASH and S3-DESIGN-APP; any deviation is a binding remediation.
+
+## 1. Name and voice
+
+* Company name is **Lakelink Mobile** everywhere: titles, tile headers, Genie instructions, app header, alt text, slide footers. The project plan says "Lakelink Wireless"; never ship that string. Never use real company names.
+* Plan titles are rewritten: "Lakelink Mobile AI FinOps Command Center" (dashboard), "Lakelink Mobile AI FinOps" (Genie space), "Lakelink Mobile Model Comparison" (MLflow).
+* WirelessGPT is the product name of Lakelink Mobile's telco model; keep it as one word.
+* Never call an assistant "copilot". Use "assistant" or "agent".
+* Voice: short, declarative, number-first ("85% of spend is frontier"), no exclamation marks, no emoji.
+
+## 2. Color palette
+
+All ratios below were computed with the WCAG 2.1 relative-luminance formula. Default canvas is light (Lakeview default theme).
+
+### Core brand
+
+| Token | Hex | Use | Contrast on white | Contrast on surface #F9F7F4 |
+| --- | --- | --- | --- | --- |
+| brand-red | #FF3621 | Frontier tier, alerts, primary accent shapes (not body text) | 3.62 | 3.39 |
+| brand-red-text | #C4210F | Red text or numbers (e.g. overspend values) | 5.88 | 5.50 |
+| navy | #1B3139 | Headings, KPI numbers, header bar | 13.59 | 12.71 |
+| ink | #11171A | Body text, data labels on light fills | 18.08 | 16.91 |
+| slate-text | #4A5D68 | Secondary text, captions, axis ticks | 6.87 | 6.42 |
+| slate | #6E8898 | Gridlines and non-data shapes only (never text below 24px) | 3.72 | 3.48 |
+| surface | #F9F7F4 | Page and card background | - | - |
+| white | #FFFFFF | Tile background, segment separators | - | 1.07 |
+
+### Model-tier palette (binding; same order everywhere)
+
+The plan's story is red frontier vs green open/telco/ML. Brand green #00A972 is NOT allowed next to brand-red: the pair is only 1.19:1 in luminance (1.09:1 under deuteranopia), so the 85/15 split disappears across an aisle and for color-blind visitors. Use the dark-green ramp below.
+
+| Tier | Hex | Contrast on white | Label color on fill | Notes |
+| --- | --- | --- | --- | --- |
+| Frontier | #FF3621 | 3.62 | ink #11171A (5.00) | Always the bottom segment / first bar |
+| Open weight | #00704B | 6.14 | white (6.14) | |
+| Telco (WirelessGPT) | #003D29 | 12.36 | white (12.36) | Hero color for "WirelessGPT wins"; 3.41:1 vs frontier, 4.30:1 under deuteranopia |
+| Conventional ML | #339966 | 3.57 | ink #11171A | |
+| Other / unknown | #6E8898 | 3.72 | ink | Shown separately, never merged into a tier |
+
+Rules:
+* Tier colors are fixed by tier, never by series order. Frontier is always #FF3621 on every chart, table highlight and app badge.
+* Stacked or adjacent fills must be separated by a 2px white gap (stroke). Every tier color is at least 3:1 against white, so this meets WCAG 1.4.11 (non-text contrast) even where two greens or red and green touch.
+* Color is never the only cue (WCAG 1.4.1): direct-label segments with tier name and percent ("Frontier 85%"), or use a legend placed in the same order as the stack.
+* Do not use #00A972 or #FF8C69 for data on light canvas (2.84 and 2.13 on surface). #00A972 is allowed only as a large decorative accent or on the navy dark canvas.
+
+### Secondary data-viz sequence (non-tier charts, e.g. teams)
+
+Use single-hue emphasis: highlight the one bar the story is about in brand-red (#FF3621) or telco (#003D29), all other bars slate #6E8898. Do not rainbow-color 12 teams.
+
+### Dark canvas (attract-loop screen only, optional)
+
+Background navy #1B3139. Text #F9F7F4 (12.71). Muted text #9FB3BF (6.26). Frontier #FF3621 (3.76), Open #00A972 (4.48), Telco #7FD4B4 (7.75), ML #B8E6D3 (9.90). Same 2px separator rule using navy as the gap color.
+
+## 3. Booth readability at 10 feet
+
+Viewing assumption: 55-65 inch 1080p or 4K display, 10 ft (3 m) from the visitor, dashboard at 100% zoom, full screen.
+
+### Type scale (minimum rendered size at 1080p)
+
+| Element | Minimum | Weight | Color |
+| --- | --- | --- | --- |
+| Dashboard / app title | 40px | Bold | navy |
+| Tile title | 28px | Semibold | navy |
+| KPI counter value | 72px | Bold | navy or brand-red-text |
+| KPI caption | 24px | Regular | slate-text |
+| Data labels, axis ticks, legend | 20px | Regular / semibold | ink or slate-text |
+| Table body (live inference tile) | 20px | Regular | ink |
+| Footnotes / source line | 16px (not needed at 10 ft) | Regular | slate-text |
+
+Font: Inter, falling back to the system sans-serif. No condensed, light (300) or italic body text.
+
+### Layout
+
+* 6 tiles max per screen (plan's 2A grid: 3 columns x 2 rows on the 6-column Lakeview grid). No scroll on the booth screen; anything below the fold moves to a second page.
+* One message per tile. Tile title states the takeaway, not the metric name: "85% of spend is frontier", not "Spend by model type".
+* Axis labels: at most 3 words (plan rule). No rotated axis labels. Abbreviate currency ($M, $K) and tokens (B, M).
+* Max 5 categories per chart before grouping into "Other"; Top-10 teams chart is a horizontal bar with direct value labels, no x-axis.
+* No gridlines except a light slate horizontal baseline; no 3D, no pie/donut for the 85/15 split (use the stacked bar the plan specifies).
+* 8px spacing grid; 24px minimum padding inside tiles.
+* Lines: 4px minimum stroke for trend lines; markers off except the last point, which is labeled.
+* Waterfall (routing optimization): increases in brand-red, decreases (savings) in telco #003D29, total in navy; label the total in 28px+.
+* Live inference table: max 8 visible rows, 4-5 columns (time, demo, model, tokens, cost), frontier rows flagged with a red tier badge plus the word "Frontier".
+* Every dashboard embeds its Genie agent (CEO directive); the Genie entry point must be visible without scrolling.
+
+## 4. WCAG 2.1 AA checklist
+
+* 1.4.3 Text contrast: 4.5:1 for text under 24px (18.66px bold); 3:1 for larger text. Use the hex values in section 2; do not tint them.
+* 1.4.11 Non-text contrast: 3:1 for chart marks, focus rings, input borders, and icons against adjacent colors.
+* 1.4.1 Use of color: tier must be readable from labels or position, not color alone.
+* 1.4.4 / 1.4.10 Resize and reflow (apps): usable at 200% zoom and at 320px width without horizontal scroll.
+* 2.1.1 Keyboard (apps): prompt box, routing-mode select and Send button reachable and operable by keyboard; Enter submits.
+* 2.4.7 Focus visible: 3px navy (#1B3139) focus ring with 2px offset on light canvas.
+* 4.1.3 Status messages: routing result, latency and guardrail block messages announced via aria-live="polite"; blocks use role="alert".
+* 1.1.1 Text alternatives: every chart image in the backup deck has alt text stating the takeaway.
+
+## 5. App rules (S3 routing app, guardrails demo)
+
+* Single-screen layout: header bar (navy, white "Lakelink Mobile" wordmark, 28px), prompt panel left, result panel right; stacks vertically under 1024px.
+* Controls: 48px minimum height, 16px+ input text (20px at booth), visible labels (not placeholder-only).
+* Routing mode is a two-option segmented control labeled "Default" and "Optimized".
+* Result panel order: model selected (tier badge with tier color + tier name), gateway override (Yes/No as text plus icon), cost, latency, input/output tokens, then response text. Numbers in 28px+.
+* Guardrail outcomes: Blocked = brand-red-text #C4210F text with an alert icon and the word "Blocked"; Redacted = navy text with the word "Redacted"; Allowed = telco #003D29 with the word "Allowed". Never a color chip alone.
+* Icons: Lucide, 1.5px stroke, 24px minimum.
+* Loading state within 200ms of Send; error state names the endpoint and offers Retry.
+* Tag the app telco_project = tokenomics_governance_hub; log it in asset_ledger.
+
+## 6. Review protocol
+
+@designer reviews each build at sprint exit: screenshot at 1920x1080, viewed at 25% scale (simulates 10 ft), plus a deuteranopia simulation. Findings are filed as binding agent_tasks to the owning persona (@data-analyst for dashboards/Genie, @app-developer for apps, @devops for landing page) with code prefix DESIGN-FIX-.

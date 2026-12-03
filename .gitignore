@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Databricks Genie space assets (not supported by Git folders)
+*.geniespace.json
