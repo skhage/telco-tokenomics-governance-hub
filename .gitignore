@@ -227,3 +227,6 @@ __marimo__/
 
 # Declarative Automation Bundle local state
 .databricks/
+
+# MLflow experiment objects (not supported by Git folders; tracked in MLflow)
+experiments/lakelink_task_classifier

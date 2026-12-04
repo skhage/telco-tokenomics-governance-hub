@@ -16,6 +16,18 @@ variables:
   shared_inference_schema:
     description: Schema for masked views over Unity Gateway telemetry
     default: shared_inference
+  workspace_id:
+    description: Workspace whose Unity Gateway usage and billing rows the views keep (fills the workspace_id placeholder in src/views)
+    default: "7474656585748611"
+
+# SQL sources synced with the bundle (S1-DEVOPS-BUNDLE-SQL):
+#   src/views        - masked usage views + privacy UDFs (@data-engineer)
+#   src/metric_views - KPI metric views (@doc-sme)
+# Paths are relative to this bundle root (bundle/). Validate only until S1-QA-EXIT.
+sync:
+  paths:
+    - ../src/views
+    - ../src/metric_views
 
 # Uncomment once the first resource file exists:
 # include:

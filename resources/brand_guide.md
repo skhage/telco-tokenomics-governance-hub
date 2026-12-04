@@ -9,7 +9,8 @@ Applies to: S2-DASHBOARD ("Lakelink Mobile AI FinOps Command Center"), S3-ROUTIN
 * Plan titles are rewritten: "Lakelink Mobile AI FinOps Command Center" (dashboard), "Lakelink Mobile AI FinOps" (Genie space), "Lakelink Mobile Model Comparison" (MLflow).
 * WirelessGPT is the product name of Lakelink Mobile's telco model; keep it as one word.
 * Never call an assistant "copilot". Use "assistant" or "agent".
-* Voice: short, declarative, number-first ("85% of spend is frontier"), no exclamation marks, no emoji.
+* Voice: short, declarative, number-first ("72.5% of tokens go to frontier"), no exclamation marks, no emoji.
+* Every scale, cost or savings number carries a MEASURED or ILLUSTRATIVE label (section 6, D-SCALE-CLAIMS). Dropped claims never ship: "600+ models", "85% frontier skew", fixed "~$75M savings".
 
 ## 2. Color palette
 
@@ -30,7 +31,7 @@ All ratios below were computed with the WCAG 2.1 relative-luminance formula. Def
 
 ### Model-tier palette (binding; same order everywhere)
 
-The plan's story is red frontier vs green open/telco/ML. Brand green #00A972 is NOT allowed next to brand-red: the pair is only 1.19:1 in luminance (1.09:1 under deuteranopia), so the 85/15 split disappears across an aisle and for color-blind visitors. Use the dark-green ramp below.
+The plan's story is red frontier vs green open/telco/ML. Brand green #00A972 is NOT allowed next to brand-red: the pair is only 1.19:1 in luminance (1.09:1 under deuteranopia), so the frontier vs non-frontier split disappears across an aisle and for color-blind visitors. Use the dark-green ramp below.
 
 | Tier | Hex | Contrast on white | Label color on fill | Notes |
 | --- | --- | --- | --- | --- |
@@ -43,7 +44,7 @@ The plan's story is red frontier vs green open/telco/ML. Brand green #00A972 is 
 Rules:
 * Tier colors are fixed by tier, never by series order. Frontier is always #FF3621 on every chart, table highlight and app badge.
 * Stacked or adjacent fills must be separated by a 2px white gap (stroke). Every tier color is at least 3:1 against white, so this meets WCAG 1.4.11 (non-text contrast) even where two greens or red and green touch.
-* Color is never the only cue (WCAG 1.4.1): direct-label segments with tier name and percent ("Frontier 85%"), or use a legend placed in the same order as the stack.
+* Color is never the only cue (WCAG 1.4.1): direct-label segments with tier name and percent ("Frontier 72.5%"), or use a legend placed in the same order as the stack.
 * Do not use #00A972 or #FF8C69 for data on light canvas (2.84 and 2.13 on surface). #00A972 is allowed only as a large decorative accent or on the navy dark canvas.
 
 ### Secondary data-viz sequence (non-tier charts, e.g. teams)
@@ -75,10 +76,10 @@ Font: Inter, falling back to the system sans-serif. No condensed, light (300) or
 ### Layout
 
 * 6 tiles max per screen (plan's 2A grid: 3 columns x 2 rows on the 6-column Lakeview grid). No scroll on the booth screen; anything below the fold moves to a second page.
-* One message per tile. Tile title states the takeaway, not the metric name: "85% of spend is frontier", not "Spend by model type".
+* One message per tile. Tile title states the takeaway, not the metric name: "Frontier: 9% of requests, 73% of tokens", not "Spend by model type". Use measured values only (D-SCALE-CLAIMS); never the plan's 85% figure.
 * Axis labels: at most 3 words (plan rule). No rotated axis labels. Abbreviate currency ($M, $K) and tokens (B, M).
 * Max 5 categories per chart before grouping into "Other"; Top-10 teams chart is a horizontal bar with direct value labels, no x-axis.
-* No gridlines except a light slate horizontal baseline; no 3D, no pie/donut for the 85/15 split (use the stacked bar the plan specifies).
+* No gridlines except a light slate horizontal baseline; no 3D, no pie/donut for the frontier vs non-frontier split (use the stacked bar the plan specifies, with measured request and token shares per D-SCALE-CLAIMS).
 * 8px spacing grid; 24px minimum padding inside tiles.
 * Lines: 4px minimum stroke for trend lines; markers off except the last point, which is labeled.
 * Waterfall (routing optimization): increases in brand-red, decreases (savings) in telco #003D29, total in navy; label the total in 28px+.
@@ -107,6 +108,62 @@ Font: Inter, falling back to the system sans-serif. No condensed, light (300) or
 * Loading state within 200ms of Send; error state names the endpoint and offers Retry.
 * Tag the app telco_project = tokenomics_governance_hub; log it in asset_ledger.
 
-## 6. Review protocol
+## 6. Claim labels: MEASURED vs ILLUSTRATIVE (task S1-DESIGN-CLAIM-LABELS, decision D-SCALE-CLAIMS)
+
+Binding for @data-analyst (dashboards, Genie), @app-developer (lakelink-mobile-ai-hub), @devops (landing page) and @designer (S5 backup slides). Added 2026-12-04.
+
+### 6.1 Which label
+
+| Label | Use for | Required method text |
+| --- | --- | --- |
+| MEASURED | Any figure computed from real Unity Gateway telemetry (`system.ai_gateway.usage`, inference tables, trace table) or `system.billing.list_prices` for this workspace or account | Source + window, e.g. "Unity Gateway usage, 30d to 2026-12-04" |
+| MEASURED, annualized | A measured 30-day figure scaled to a year | "30d measured x 365/30" shown next to the number |
+| ILLUSTRATIVE | Any customer-scale extrapolation (measured per-request waste ratio x a stated volume input such as the 40B tokens/day what-if slider) | Exact phrase "Illustrative customer-scale extrapolation" + the formula and the input value, e.g. "measured waste ratio x 40B tokens/day input" |
+
+Rules:
+* Every number on a booth surface has exactly one label. A tile with no number (e.g. a policy table) needs none.
+* A single tile never mixes MEASURED and ILLUSTRATIVE values. Split it into two tiles or two panels.
+* ILLUSTRATIVE values are never presented as Lakelink Mobile actuals: no "Lakelink Mobile saves", use "At 40B tokens/day, a customer could save".
+* Scope words are fixed: "this workspace" or "account-wide" for MEASURED; never "Lakelink Mobile" as the owner of a measured number unless the workspace is the demo tenant.
+
+### 6.2 Visual style (light canvas)
+
+The two labels differ in four cues at once (WCAG 1.4.1: color is never the only cue): word, shape, border style and icon.
+
+| Element | MEASURED | ILLUSTRATIVE |
+| --- | --- | --- |
+| Badge text | `MEASURED` (uppercase, semibold, 0.04em tracking) | `ILLUSTRATIVE` (uppercase, semibold, 0.04em tracking) |
+| Badge shape | Solid pill, navy #1B3139 fill, white text (13.59:1) | Outline pill, 2px dashed border amber #8A4B00 on tint #FFF4E0, amber #8A4B00 text (6.24:1 on tint, 6.80:1 border vs white) |
+| Icon (Lucide 1.5px, 24px) | `database` | `sliders-horizontal` |
+| Badge size | 20px text, 32px pill height, 12px horizontal padding | same |
+| Number color | navy #1B3139 or brand-red-text #C4210F (unchanged) | slate-text #4A5D68 (6.87:1), prefixed with "~" (e.g. "~$4.1M/yr") |
+| Method line | 20px slate-text under the number: source + window | 20px slate-text under the number: "Illustrative customer-scale extrapolation" + formula + input value |
+| Placement | Top-left of the tile, directly under the tile title | Top-left of the tile, directly under the tile title; plus a full-width banner (below) when the whole page is illustrative |
+
+Amber #8A4B00 is a label color only. Never use it for data marks (1.88:1 vs frontier red).
+
+Illustrative page banner: full-width bar, tint #FFF4E0, 2px dashed amber #8A4B00 bottom border, 24px ink #11171A text (16.59:1): "Illustrative customer-scale extrapolation. Inputs are what-if values, not Lakelink Mobile actuals."
+
+### 6.3 Dark canvas (attract loop)
+
+* MEASURED: solid pill #F9F7F4 fill, navy text (12.71:1).
+* ILLUSTRATIVE: outline pill, 2px dashed #FFC870 border, #FFC870 text on navy (8.90:1).
+* Illustrative numbers in muted #9FB3BF (6.26:1) with "~" prefix.
+
+### 6.4 Implementation by surface
+
+* Lakeview dashboard (@data-analyst): custom badges are not available, so put the label as the first word of the widget description (subtitle): "MEASURED: Unity Gateway usage, 30d to 2026-12-04" or "ILLUSTRATIVE: customer-scale extrapolation, measured ratio x 40B tokens/day". Illustrative tiles go on a separate page named "What-if (illustrative)" with a markdown text widget at the top carrying the banner sentence as an H3. Counter values for ILLUSTRATIVE use the "~" prefix in the formatted value.
+* Genie space (@data-analyst): instructions must tell Genie to start any extrapolated answer with "Illustrative customer-scale extrapolation:" and to state the source table and window for measured answers.
+* App lakelink-mobile-ai-hub (@app-developer): implement one `ClaimBadge` component with `kind="measured"|"illustrative"` and a required `method` prop (no default, so a figure cannot render unlabeled). The 40B tokens/day slider has the visible label "What-if volume (tokens/day)" and sits inside the ILLUSTRATIVE panel. Badge text is real text (not an image) so screen readers read "Measured" or "Illustrative" before the value; set `aria-describedby` from the number to the method line.
+* Backup slides (@designer, S5): same badges in the slide corner; alt text starts with the label word.
+
+### 6.5 Review checks (@designer, @qa)
+
+* Every visible number has a label and a method line.
+* No ILLUSTRATIVE value in navy or red, and none without "~".
+* No dropped claim string ("600+", "85%", "$75M", "Lakelink Wireless") on any surface.
+* Labels readable at 25% screenshot scale and under deuteranopia simulation.
+
+## 7. Review protocol
 
 @designer reviews each build at sprint exit: screenshot at 1920x1080, viewed at 25% scale (simulates 10 ft), plus a deuteranopia simulation. Findings are filed as binding agent_tasks to the owning persona (@data-analyst for dashboards/Genie, @app-developer for apps, @devops for landing page) with code prefix DESIGN-FIX-.
