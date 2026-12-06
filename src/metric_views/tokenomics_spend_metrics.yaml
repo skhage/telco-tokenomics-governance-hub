@@ -1,0 +1,185 @@
+# Lakelink Mobile AI Tokenomics Hub - metric view cdm_tmforum.tokenomics.tokenomics_spend_metrics
+# Created by @doc-sme (S1-DOC-MV-SPEND) with:
+#   CREATE OR REPLACE VIEW cdm_tmforum.tokenomics.tokenomics_spend_metrics WITH METRICS LANGUAGE YAML AS $$ <this file> $$
+# Booth figures: filter in_booth_window_w30 = true (D-BOOTH-WINDOW). All figures are MEASURED (D-SCALE-CLAIMS).
+# Placeholders (S1-DEVOPS-W30-PARAM): ${booth_window_start}=2026-11-04, ${booth_window_end}=2026-12-04 (bundle variables, D-BOOTH-WINDOW). Substitute before CREATE.
+version: 1.1
+comment: >-
+  Lakelink Mobile AI Tokenomics Hub - KPI family Spend and tokens (KPI-TOTAL-AI-SPEND, KPI-TOKENS-PROCESSED,
+  KPI-COST-PER-1K-TOKENS, KPI-COST-PER-INFERENCE, KPI-FRONTIER-SHARE-REQUESTS, KPI-FRONTIER-SHARE-SPEND).
+  Real usage only (directive 10, D-SCOPE-REAL-USAGE): request/token rows from cdm_tmforum.tokenomics.tokenomics_gateway_usage_v
+  (built-in system.ai_gateway.usage, masked, this workspace) unioned with list-price cost rows from
+  cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v (system.billing.usage x system.billing.list_prices; list price, not negotiated).
+  Booth figures use window W30 = event/usage date 2026-11-04..2026-12-03 UTC (D-BOOTH-WINDOW); filter in_booth_window_w30 = true.
+  Every figure from this view is MEASURED (D-SCALE-CLAIMS). Frontier tier is matched by model name (opus, sonnet, gpt-5, gpt-6, gemini-*-pro), provisional until S1-DOC-KPI-CLAIM-LABELS.
+  Sources: FinOps Foundation FinOps for AI (https://www.finops.org/framework/technology-categories/ai/); Databricks AI Gateway usage tracking and billing system tables docs.
+  Owner @doc-sme (S1-DOC-MV-SPEND).
+source: |-
+  SELECT 'usage' AS record_type, event_date AS activity_date, endpoint_name, billed_endpoint,
+         destination_model AS model_name, api_type, is_error,
+         CAST(NULL AS STRING) AS serving_type, CAST(NULL AS STRING) AS usage_type,
+         COUNT(*) AS request_count, SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens,
+         SUM(output_tokens) AS output_tokens, SUM(cache_read_input_tokens) AS cache_read_input_tokens,
+         CAST(0 AS DECIMAL(38,6)) AS list_cost_usd
+  FROM cdm_tmforum.tokenomics.tokenomics_gateway_usage_v
+  GROUP BY ALL
+  UNION ALL
+  SELECT 'billing', usage_date, billed_endpoint, billed_endpoint,
+         regexp_replace(billed_endpoint, '^databricks-', ''), CAST(NULL AS STRING), CAST(NULL AS BOOLEAN),
+         serving_type, usage_type, 0, 0, 0, 0, 0, list_cost_usd
+  FROM cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v
+dimensions:
+  - name: record_type
+    expr: record_type
+    comment: "'usage' = gateway request/token rows; 'billing' = daily list-price cost rows. Request/token measures read usage rows, spend measures read billing rows."
+  - name: activity_date
+    expr: activity_date
+    comment: UTC date - gateway event_date for usage rows, billing usage_date for billing rows.
+  - name: activity_month
+    expr: DATE_TRUNC('MONTH', activity_date)
+    comment: UTC calendar month of activity_date.
+    format:
+      type: date
+      date_format: locale_short_month
+  - name: in_booth_window_w30
+    expr: activity_date >= DATE'${booth_window_start}' AND activity_date < DATE'${booth_window_end}'
+    comment: True inside canonical booth window W30 (Nov 4 - Dec 3, 2026 UTC, D-BOOTH-WINDOW). Required filter for every booth figure.
+    synonyms: [W30, booth window]
+  - name: endpoint_name
+    expr: endpoint_name
+    comment: Aliased gateway endpoint or billed serving endpoint name (privacy rule PR-2; partner names shown as Partner workload - <model>).
+  - name: billed_endpoint
+    expr: billed_endpoint
+    comment: Join key between gateway usage and billing (system.ai.* services map to their destination name).
+  - name: model_name
+    expr: model_name
+    comment: Destination model for usage rows; billed endpoint without the databricks- prefix for billing rows. NULL on usage rows where the gateway recorded no model (mostly failed requests).
+  - name: model_tier
+    expr: CASE WHEN model_name IS NULL THEN 'unknown' WHEN regexp_replace(lower(coalesce(model_name,'')),'[ ._]','-') rlike 'opus|sonnet|gpt-5|gpt-6|gemini-[0-9-]*pro' THEN 'frontier' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike 'llama|qwen|gpt-oss|gemma|mistral|openjev' THEN 'open_weight' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike 'gte|bge|embedding' THEN 'embedding' ELSE 'other_proprietary' END
+    comment: Provisional cost tier by model-name rule (D-SCALE-CLAIMS); frontier = opus, sonnet, gpt-5, gpt-6, gemini-*-pro. Final tier list owned by S1-DOC-KPI-CLAIM-LABELS.
+    synonyms: [tier, model class]
+  - name: api_type
+    expr: api_type
+    comment: API surface (chat, completions, embeddings, responses); usage rows only.
+  - name: is_error
+    expr: is_error
+    comment: True when the gateway status code was 400 or higher; usage rows only.
+  - name: serving_type
+    expr: serving_type
+    comment: Billing serving type (FOUNDATION_MODEL, MODEL, GPU_MODEL, FEATURE; NULL for AI_GATEWAY); billing rows only.
+  - name: usage_type
+    expr: usage_type
+    comment: Billing usage type (TOKEN = pay-per-token traffic, COMPUTE_TIME = e.g. batch ai_query); billing rows only.
+measures:
+  - name: request_count
+    expr: SUM(request_count)
+    comment: Gateway requests, counted per usage row (request_id is not unique, so not COUNT DISTINCT).
+    synonyms: [requests, inferences, calls]
+  - name: total_tokens
+    expr: SUM(total_tokens)
+    comment: KPI-TOKENS-PROCESSED. Input + output tokens recorded by Unity Gateway.
+    synonyms: [tokens processed, token volume]
+    format:
+      type: number
+      abbreviation: compact
+  - name: input_tokens
+    expr: SUM(input_tokens)
+    comment: Prompt (input) tokens, including cache reads.
+    format:
+      type: number
+      abbreviation: compact
+  - name: output_tokens
+    expr: SUM(output_tokens)
+    comment: Completion (output) tokens.
+    format:
+      type: number
+      abbreviation: compact
+  - name: cache_read_input_tokens
+    expr: SUM(cache_read_input_tokens)
+    comment: Input tokens served from the provider prompt cache.
+    format:
+      type: number
+      abbreviation: compact
+  - name: tokens_per_request
+    expr: MEASURE(total_tokens) / NULLIF(MEASURE(request_count), 0)
+    comment: Average tokens per gateway request; high values flag oversized context.
+    format:
+      type: number
+      decimal_places:
+        type: max
+        places: 1
+  - name: total_ai_spend_usd
+    expr: SUM(list_cost_usd) FILTER (WHERE serving_type = 'FOUNDATION_MODEL')
+    comment: KPI-TOTAL-AI-SPEND. Scope = serving_type FOUNDATION_MODEL (pay-per-token TOKEN + COMPUTE_TIME) at list price. Excludes MODEL, GPU_MODEL, FEATURE and AI_GATEWAY rows (see all_serving_spend_usd).
+    synonyms: [AI spend, foundation model spend]
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: exact
+        places: 2
+  - name: fm_token_spend_usd
+    expr: SUM(list_cost_usd) FILTER (WHERE serving_type = 'FOUNDATION_MODEL' AND usage_type = 'TOKEN')
+    comment: Foundation-model pay-per-token (usage_type TOKEN) spend at list price; numerator of the per-token and per-request rates.
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: exact
+        places: 2
+  - name: all_serving_spend_usd
+    expr: SUM(list_cost_usd)
+    comment: All model serving and AI Gateway list-price spend (FOUNDATION_MODEL, MODEL, GPU_MODEL, FEATURE, AI_GATEWAY). Not the KPI-TOTAL-AI-SPEND scope.
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: exact
+        places: 2
+  - name: cost_per_1k_tokens_usd
+    expr: MEASURE(fm_token_spend_usd) / NULLIF(MEASURE(total_tokens) / 1000.0, 0)
+    comment: KPI-COST-PER-1K-TOKENS. Blended rate = FM TOKEN spend / gateway tokens x 1000. Valid only without record_type or a usage-only/billing-only dimension in the grouping, because spend and tokens come from different rows; cache reads are not repriced.
+    synonyms: [cost per thousand tokens, token rate]
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: max
+        places: 6
+  - name: cost_per_inference_usd
+    expr: MEASURE(fm_token_spend_usd) / NULLIF(MEASURE(request_count), 0)
+    comment: KPI-COST-PER-INFERENCE. Blended FM TOKEN spend per gateway request; same grouping caveat as cost_per_1k_tokens_usd.
+    synonyms: [cost per request]
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: max
+        places: 6
+  - name: frontier_request_count
+    expr: SUM(request_count) FILTER (WHERE model_tier = 'frontier')
+    comment: Gateway requests served by frontier-tier models.
+  - name: frontier_share_requests
+    expr: MEASURE(frontier_request_count) / NULLIF(MEASURE(request_count), 0)
+    comment: KPI-FRONTIER-SHARE-REQUESTS. Frontier requests / all requests (denominator includes requests with no recorded model). Do not group by model_tier.
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 1
+  - name: frontier_share_tokens
+    expr: SUM(total_tokens) FILTER (WHERE model_tier = 'frontier') / NULLIF(MEASURE(total_tokens), 0)
+    comment: Frontier tokens / all tokens - the token-concentration story (D-SCALE-CLAIMS). Do not group by model_tier.
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 1
+  - name: frontier_share_spend
+    expr: SUM(list_cost_usd) FILTER (WHERE serving_type = 'FOUNDATION_MODEL' AND model_tier = 'frontier') / NULLIF(MEASURE(total_ai_spend_usd), 0)
+    comment: KPI-FRONTIER-SHARE-SPEND. Frontier FM list-price spend / total_ai_spend_usd; tier taken from the billed endpoint name. Do not group by model_tier.
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 1

@@ -116,8 +116,8 @@ Binding for @data-analyst (dashboards, Genie), @app-developer (lakelink-mobile-a
 
 | Label | Use for | Required method text |
 | --- | --- | --- |
-| MEASURED | Any figure computed from real Unity Gateway telemetry (`system.ai_gateway.usage`, inference tables, trace table) or `system.billing.list_prices` for this workspace or account | Source + window, e.g. "Unity Gateway usage, 30d to 2026-12-04" |
-| MEASURED, annualized | A measured 30-day figure scaled to a year | "30d measured x 365/30" shown next to the number |
+| MEASURED | Any figure computed from real Unity Gateway telemetry (`system.ai_gateway.usage`, inference tables, trace table) or `system.billing.list_prices` for this workspace or account | Source + scope + the W30 window string (section 6.6), e.g. "Unity Gateway usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)" |
+| MEASURED, annualized | A measured 30-day figure scaled to a year | "W30 measured x 365/30" shown next to the number, plus the W30 window string |
 | ILLUSTRATIVE | Any customer-scale extrapolation (measured per-request waste ratio x a stated volume input such as the 40B tokens/day what-if slider) | Exact phrase "Illustrative customer-scale extrapolation" + the formula and the input value, e.g. "measured waste ratio x 40B tokens/day input" |
 
 Rules:
@@ -152,7 +152,7 @@ Illustrative page banner: full-width bar, tint #FFF4E0, 2px dashed amber #8A4B00
 
 ### 6.4 Implementation by surface
 
-* Lakeview dashboard (@data-analyst): custom badges are not available, so put the label as the first word of the widget description (subtitle): "MEASURED: Unity Gateway usage, 30d to 2026-12-04" or "ILLUSTRATIVE: customer-scale extrapolation, measured ratio x 40B tokens/day". Illustrative tiles go on a separate page named "What-if (illustrative)" with a markdown text widget at the top carrying the banner sentence as an H3. Counter values for ILLUSTRATIVE use the "~" prefix in the formatted value.
+* Lakeview dashboard (@data-analyst): custom badges are not available, so put the label as the first word of the widget description (subtitle): "MEASURED: Unity Gateway usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)" or "ILLUSTRATIVE: customer-scale extrapolation, measured ratio x 40B tokens/day". Illustrative tiles go on a separate page named "What-if (illustrative)" with a markdown text widget at the top carrying the banner sentence as an H3. Counter values for ILLUSTRATIVE use the "~" prefix in the formatted value.
 * Genie space (@data-analyst): instructions must tell Genie to start any extrapolated answer with "Illustrative customer-scale extrapolation:" and to state the source table and window for measured answers.
 * App lakelink-mobile-ai-hub (@app-developer): implement one `ClaimBadge` component with `kind="measured"|"illustrative"` and a required `method` prop (no default, so a figure cannot render unlabeled). The 40B tokens/day slider has the visible label "What-if volume (tokens/day)" and sits inside the ILLUSTRATIVE panel. Badge text is real text (not an image) so screen readers read "Measured" or "Illustrative" before the value; set `aria-describedby` from the number to the method line.
 * Backup slides (@designer, S5): same badges in the slide corner; alt text starts with the label word.
@@ -163,6 +163,43 @@ Illustrative page banner: full-width bar, tint #FFF4E0, 2px dashed amber #8A4B00
 * No ILLUSTRATIVE value in navy or red, and none without "~".
 * No dropped claim string ("600+", "85%", "$75M", "Lakelink Wireless") on any surface.
 * Labels readable at 25% screenshot scale and under deuteranopia simulation.
+* Every aggregate MEASURED number shows the exact W30 string "W30: Nov 4 - Dec 3, 2026 (UTC)" (section 6.6), visible without hover, unwrapped, at 20px or larger.
+* No rolling-window wording on any booth surface: "last 30d", "last 30 days", "30d to", "rolling", "past month" (D-BOOTH-WINDOW).
+* No W30 string on live figures (live tile, live app call); those say "Live".
+
+### 6.6 W30 window footnote (task S1-DESIGN-WINDOW-FOOTNOTE, decision D-BOOTH-WINDOW)
+
+Added 2026-12-06. Binding for @data-analyst (S2-DASHBOARD, S4-LANDING, Genie), @app-developer (lakelink-mobile-ai-hub), @devops (S4-WIRE-DEMOS surfaces) and @designer (S5-BACKUP-SLIDES).
+
+**Canonical string** (copy exactly; no other date format): `W30: Nov 4 - Dec 3, 2026 (UTC)`
+
+* W30 = [2026-11-04 00:00, 2026-12-04 00:00) UTC. The end date shown is Dec 3 because the window is closed at midnight Dec 4.
+* Keep the string on one line: in apps use `white-space: nowrap` on the window span; in Lakeview/slides never break it across lines.
+* If D-BOOTH-WINDOW moves, @pm changes the string in the decision and every surface updates in the same change. Do not hard-code it in more than one place per surface (app: one `WINDOW_LABEL` constant; dashboard: one text widget + descriptions).
+
+**Which numbers carry it**
+
+| Figure type | Window text |
+| --- | --- |
+| Aggregate MEASURED (requests, tokens, error rate, spend, shares, tokens/request, savings on real traffic) | `W30: Nov 4 - Dec 3, 2026 (UTC)` |
+| MEASURED, annualized | `W30 measured x 365/30` + the W30 string |
+| ILLUSTRATIVE | The W30 string only inside the formula when the measured ratio comes from W30: "measured W30 waste ratio x 40B tokens/day input". Never on the badge itself. |
+| Live (live inference tile, live routing/guardrail call latency, cost per call) | `Live` or `Live, last 5 min`. Never W30. |
+
+**Placement and size by surface (10-foot readability, 1080p)**
+
+| Surface | Placement | Size / color | Contrast |
+| --- | --- | --- | --- |
+| Lakeview tile | Widget description (subtitle): `MEASURED: <source>, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)` | Lakeview subtitle size (not adjustable), so the page strip below is the 10-ft carrier | default theme |
+| Lakeview page strip | Full-width markdown text widget, row 1 directly under the page title, 1 grid row tall: H3 `All MEASURED figures: W30: Nov 4 - Dec 3, 2026 (UTC), this workspace` | H3 (renders >= 20px), default text color | >= 4.5:1 |
+| Lakeview live tile | Description `MEASURED: Live, last 5 min`; the page strip does not apply to it, so add "(live tile excluded)" to the strip when the live tile is on the same page | as above | - |
+| App, panel method line | Second line of the method text under the number, its own line: `W30: Nov 4 - Dec 3, 2026 (UTC)` | 20px, slate-text #4A5D68 | 6.87 on white, 6.42 on surface |
+| App, header chip | Right side of the navy header bar, after the wordmark: `Data window W30: Nov 4 - Dec 3, 2026 (UTC)`; hidden under 1024px (method lines remain) | 20px, #F9F7F4 on navy | 12.71 |
+| App, accessibility | Number `aria-describedby` points to the method line that includes the window, so screen readers read source and window | - | - |
+| Slides (S5) | Bottom-left footer, same line as the MEASURED badge: `MEASURED · <source> · W30: Nov 4 - Dec 3, 2026 (UTC)`; alt text ends with the window | 20px min, slate-text | 6.87 on white |
+| Dark canvas | Method line and header chip in muted #9FB3BF | 20px | 6.26 on navy |
+
+The section 3 footnote row (16px, "not needed at 10 ft") does not apply to the W30 string: the window is part of the claim and must be readable at the booth.
 
 ## 7. Review protocol
 

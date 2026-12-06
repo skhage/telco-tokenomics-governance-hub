@@ -9,6 +9,6 @@ Source-of-truth DDL for the plain views and privacy UDFs in `cdm_tmforum.tokenom
 | `20_tokenomics_model_catalog_v.sql` | `tokenomics_model_catalog_v` | `tokenomics_gateway_usage_v` |
 | `30_tokenomics_endpoint_daily_cost_v.sql` | `tokenomics_endpoint_daily_cost_v` | `system.billing.usage` x `system.billing.list_prices` |
 
-Run in file-name order. Placeholders `${catalog}`, `${schema}`, `${workspace_id}` map to the bundle variables of the same name. `${requester_hash_salt}` is intentionally not committed: the live salt exists only in the UC function body, so hashed requester keys cannot be reversed from this repo.
+Run in file-name order. Placeholders `${catalog}`, `${schema}`, `${workspace_id}` map to the bundle variables of the same name. These views apply no time window; booth-window filters live in the metric views via `${booth_window_start}` / `${booth_window_end}` (S1-DEVOPS-W30-PARAM). `${requester_hash_salt}` is intentionally not committed: the live salt exists only in the UC function body, so hashed requester keys cannot be reversed from this repo.
 
 Rules: tag every view `telco_project = tokenomics_governance_hub`; never put real emails, other customers' endpoint names or the salt in this folder. When a view changes in UC, re-export it here in the same task.

@@ -19,11 +19,19 @@ variables:
   workspace_id:
     description: Workspace whose Unity Gateway usage and billing rows the views keep (fills the workspace_id placeholder in src/views)
     default: "7474656585748611"
+  booth_window_start:
+    description: Canonical booth window W30 start, inclusive, UTC date (D-BOOTH-WINDOW). Fills the booth_window_start placeholder in src/views and src/metric_views. Moves only by a new @pm decision.
+    default: "2026-11-04"
+  booth_window_end:
+    description: Canonical booth window W30 end, exclusive, UTC date (D-BOOTH-WINDOW; W30 = Nov 4 - Dec 3, 2026). Fills the booth_window_end placeholder in src/views and src/metric_views.
+    default: "2026-12-04"
 
 # SQL sources synced with the bundle (S1-DEVOPS-BUNDLE-SQL):
 #   src/views        - masked usage views + privacy UDFs (@data-engineer)
 #   src/metric_views - KPI metric views (@doc-sme)
 # Paths are relative to this bundle root (bundle/). Validate only until S1-QA-EXIT.
+# Placeholders ${catalog}, ${schema}, ${workspace_id}, ${booth_window_start}, ${booth_window_end}
+# in these files map to the bundle variables of the same name (S1-DEVOPS-W30-PARAM).
 sync:
   paths:
     - ../src/views
