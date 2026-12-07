@@ -13,10 +13,13 @@ comment: >-
   Booth figures use window W30 = event/usage date 2026-11-04..2026-12-03 UTC (D-BOOTH-WINDOW); filter in_booth_window_w30 = true.
   Every figure from this view is MEASURED (D-SCALE-CLAIMS). Frontier tier is matched by model name (opus, sonnet, gpt-5, gpt-6, gemini-*-pro), provisional until S1-DOC-KPI-CLAIM-LABELS.
   Sources: FinOps Foundation FinOps for AI (https://www.finops.org/framework/technology-categories/ai/); Databricks AI Gateway usage tracking and billing system tables docs.
-  Owner @doc-sme (S1-DOC-MV-SPEND).
+  Model-request KPIs (S1-DOC-MV-MCP-SPLIT, D-SCALE-CLAIMS amended 2026-12-07): booth frontier request share and cost per inference use model_request_count
+  (usage rows with a destination model), which excludes MCP tool calls (gateway_service_type MCP_SERVICE, 0 tokens) and model-less errors;
+  MCP tool calls are counted separately as mcp_tool_call_count (Empowerment).
+  Owner @doc-sme (S1-DOC-MV-SPEND, S1-DOC-MV-MCP-SPLIT).
 source: |-
   SELECT 'usage' AS record_type, event_date AS activity_date, endpoint_name, billed_endpoint,
-         destination_model AS model_name, api_type, is_error,
+         destination_model AS model_name, api_type, is_error, service_type AS gateway_service_type,
          CAST(NULL AS STRING) AS serving_type, CAST(NULL AS STRING) AS usage_type,
          COUNT(*) AS request_count, SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens,
          SUM(output_tokens) AS output_tokens, SUM(cache_read_input_tokens) AS cache_read_input_tokens,
@@ -25,7 +28,7 @@ source: |-
   GROUP BY ALL
   UNION ALL
   SELECT 'billing', usage_date, billed_endpoint, billed_endpoint,
-         regexp_replace(billed_endpoint, '^databricks-', ''), CAST(NULL AS STRING), CAST(NULL AS BOOLEAN),
+         regexp_replace(billed_endpoint, '^databricks-', ''), CAST(NULL AS STRING), CAST(NULL AS BOOLEAN), CAST(NULL AS STRING),
          serving_type, usage_type, 0, 0, 0, 0, 0, list_cost_usd
   FROM cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v
 dimensions:
@@ -64,6 +67,13 @@ dimensions:
   - name: is_error
     expr: is_error
     comment: True when the gateway status code was 400 or higher; usage rows only.
+  - name: gateway_service_type
+    expr: gateway_service_type
+    comment: "Unity Gateway service type on usage rows: MODEL_SERVICE (model call), MCP_SERVICE (MCP tool call, no model, 0 tokens), NULL when the gateway recorded no service type. NULL on billing rows."
+    synonyms: [service type, MCP vs model]
+  - name: is_model_request
+    expr: record_type = 'usage' AND model_name IS NOT NULL
+    comment: True for gateway usage rows with a destination model (model inference requests). False for MCP tool calls, model-less errors and billing rows. Denominator rule of D-SCALE-CLAIMS (amended 2026-12-07).
   - name: serving_type
     expr: serving_type
     comment: Billing serving type (FOUNDATION_MODEL, MODEL, GPU_MODEL, FEATURE; NULL for AI_GATEWAY); billing rows only.
@@ -148,8 +158,7 @@ measures:
         places: 6
   - name: cost_per_inference_usd
     expr: MEASURE(fm_token_spend_usd) / NULLIF(MEASURE(request_count), 0)
-    comment: KPI-COST-PER-INFERENCE. Blended FM TOKEN spend per gateway request; same grouping caveat as cost_per_1k_tokens_usd.
-    synonyms: [cost per request]
+    comment: All-rows FM TOKEN spend per gateway request (denominator includes MCP tool calls). Not a booth figure; KPI-COST-PER-INFERENCE uses cost_per_model_inference_usd. Same grouping caveat as cost_per_1k_tokens_usd.
     format:
       type: currency
       currency_code: USD
@@ -161,7 +170,7 @@ measures:
     comment: Gateway requests served by frontier-tier models.
   - name: frontier_share_requests
     expr: MEASURE(frontier_request_count) / NULLIF(MEASURE(request_count), 0)
-    comment: KPI-FRONTIER-SHARE-REQUESTS. Frontier requests / all requests (denominator includes requests with no recorded model). Do not group by model_tier.
+    comment: All-rows frontier request share (denominator includes MCP tool calls and model-less errors). Retired from booth surfaces by D-SCALE-CLAIMS (amended 2026-12-07); use frontier_share_model_requests. Do not group by model_tier.
     format:
       type: percentage
       decimal_places:
@@ -183,3 +192,30 @@ measures:
       decimal_places:
         type: exact
         places: 1
+  - name: model_request_count
+    expr: SUM(request_count) FILTER (WHERE is_model_request)
+    comment: Model inference requests - gateway usage rows with a destination model. Excludes MCP tool calls and model-less errors. Booth request denominator (D-SCALE-CLAIMS amended 2026-12-07).
+    synonyms: [model requests, model inferences]
+  - name: mcp_tool_call_count
+    expr: SUM(request_count) FILTER (WHERE gateway_service_type = 'MCP_SERVICE')
+    comment: MCP tool calls through Unity Gateway MCP services (no model, 0 tokens). Shown only as a separate Empowerment count, never in request denominators.
+    synonyms: [MCP calls, tool calls]
+  - name: frontier_share_model_requests
+    expr: MEASURE(frontier_request_count) / NULLIF(MEASURE(model_request_count), 0)
+    comment: KPI-FRONTIER-SHARE-REQUESTS (booth definition). Frontier-tier requests / model inference requests (excl. MCP tool calls and model-less errors). Label MEASURED W30, model requests, excl. MCP tool calls. Do not group by model_tier.
+    synonyms: [frontier request share, frontier share]
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 2
+  - name: cost_per_model_inference_usd
+    expr: MEASURE(fm_token_spend_usd) / NULLIF(MEASURE(model_request_count), 0)
+    comment: KPI-COST-PER-INFERENCE (booth definition). FM TOKEN list-price spend / model inference requests (excl. MCP tool calls). Same grouping caveat as cost_per_1k_tokens_usd - do not group by record_type or a usage-only/billing-only dimension.
+    synonyms: [cost per model request, cost per inference]
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: max
+        places: 6

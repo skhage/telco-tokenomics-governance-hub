@@ -7,6 +7,7 @@ map from S1-GATEWAY-ROUTES. No custom router service, no custom log table:
 traffic lands in system.ai_gateway.usage and the per-service inference tables.
 telco_project = tokenomics_governance_hub
 """
+import json
 import os
 import time
 from pathlib import Path
@@ -23,6 +24,19 @@ HOST = w.config.host.rstrip("/")
 CHAT_URL = f"{HOST}/ai-gateway/mlflow/v1/chat/completions"
 CLASSIFIER_URL = f"{HOST}/serving-endpoints/lakelink-classifier/invocations"
 SCHEMA = "cdm_tmforum.tokenomics"
+
+# Chargeback attribution (S3-APP-REQUEST-TAGS, CFO-CHARGEBACK-POLICY rule 7).
+# Only the Databricks-Ai-Gateway-Request-Tags HTTP header reaches
+# system.ai_gateway.usage.request_tags; the body usage_context does not.
+# Team alias only (never an email); matches the lakelink_team / lakelink_cost_center
+# service tags on the 5 Lakelink Mobile model services.
+REQUEST_TAG_HEADER = "Databricks-Ai-Gateway-Request-Tags"
+REQUEST_TAGS_BASE = {
+    "team": os.environ.get("LAKELINK_TEAM", "engineering"),
+    "cost_center": os.environ.get("LAKELINK_COST_CENTER", "LLM-ENG-AI"),
+    "telco_project": "tokenomics_governance_hub",
+    "demo": "lakelink-mobile-ai-hub",
+}
 
 TELCO_SYSTEM_PROMPT = (
     "You are WirelessGPT, Lakelink Mobile's telco assistant. Answer concisely for "
@@ -70,9 +84,11 @@ class RouteRequest(BaseModel):
     mode: str = Field(pattern="^(default|optimized)$")
 
 
-def _headers():
+def _headers(routing_mode: str | None = None):
     h = w.config.authenticate()
     h["Content-Type"] = "application/json"
+    if routing_mode is not None:
+        h[REQUEST_TAG_HEADER] = json.dumps({**REQUEST_TAGS_BASE, "routing_mode": routing_mode})
     return h
 
 
@@ -90,7 +106,7 @@ def _chat(service: str, prompt: str, mode: str, system: str | None = None):
             "usage_context": {"demo": "lakelink-mobile-ai-hub", "routing_mode": mode,
                               "telco_project": "tokenomics_governance_hub"}}
     t0 = time.time()
-    r = requests.post(CHAT_URL, headers=_headers(), json=body, timeout=90)
+    r = requests.post(CHAT_URL, headers=_headers(mode), json=body, timeout=90)
     latency_ms = round((time.time() - t0) * 1000)
     return r, latency_ms
 

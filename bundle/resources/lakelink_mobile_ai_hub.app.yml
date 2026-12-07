@@ -1,0 +1,17 @@
+# Lakelink Mobile AI Hub - the project's ONE Databricks App (D-APP-SINGLE, D-APP-RETIRE).
+# Routing + Guardrails tabs over Unity Gateway model services; owner @app-developer.
+# telco_project = tokenomics_governance_hub
+#
+# The app already exists in the workspace (created 2026-12-05, deployed from the Git folder).
+# The name is intentionally NOT namespaced per developer: the 2-for-1 consolidation rule allows
+# one app only, so the bundle manages the existing app rather than creating a dev copy.
+# Before the first `bundle deploy`, bind it once (S1-DEVOPS-BUNDLE-SYNC note):
+#   databricks bundle deployment bind lakelink_mobile_ai_hub lakelink-mobile-ai-hub --target dev
+# Env vars and command live in apps/lakelink-mobile-ai-hub/app.yaml, not here.
+
+resources:
+  apps:
+    lakelink_mobile_ai_hub:
+      name: ${var.app_name}
+      description: "Lakelink Mobile AI Hub: routing and guardrails demo over Unity Gateway model services (telco_project=tokenomics_governance_hub)"
+      source_code_path: ../../apps/lakelink-mobile-ai-hub
