@@ -51,13 +51,13 @@ TELCO_SYSTEM_PROMPT = (
 TIERS = {
     "frontier": {"service": f"{SCHEMA}.lakelink-frontier", "label": "Frontier",
                  "model": "GPT-5 (system.ai)", "usd_per_1m": 2.872597,
-                 "rate_note": "W30 effective rate; thin sample (7 requests, 221,611 tokens)"},
+                 "rate_note": "FM list cost / gateway tokens, this workspace; thin sample (7 requests, 221,611 tokens)"},
     "open": {"service": f"{SCHEMA}.lakelink-open", "label": "Open weight",
              "model": "Llama 3.3 70B (system.ai)", "usd_per_1m": 1.176806,
-             "rate_note": "W30 effective rate (443,981 requests)"},
+             "rate_note": "FM list cost / gateway tokens, this workspace (443,981 requests)"},
     "telco": {"service": f"{SCHEMA}.lakelink-telco", "label": "Telco (WirelessGPT)",
               "model": "WirelessGPT on Llama 3.1 8B (system.ai)", "usd_per_1m": None,
-              "rate_note": "No W30 traffic for this model; rate not measured"},
+              "rate_note": "No gateway traffic for this model in the booth window; rate not measured"},
 }
 # S1-GATEWAY-ROUTES task map: classification|telco -> telco, general -> open, complex -> frontier
 TASK_MAP = {"classification": "telco", "telco": "telco", "general": "open", "complex": "frontier"}
@@ -66,6 +66,10 @@ DEFAULT_ROUTE = f"{SCHEMA}.lakelink-default-route"
 # this service: lakelink-block-card-ssn (rank 10, block), lakelink-redact-contact-pii
 # (rank 20, transform), lakelink-block-jailbreak (rank 30), lakelink-block-unsafe-content (rank 40).
 GUARDED_ROUTE = f"{SCHEMA}.lakelink-optimized-route"
+# The only transform (redact) policy attached to GUARDED_ROUTE. Used when the gateway
+# redacts without returning databricks_service_policy, so the UI shows a name the
+# backend reports, never a client-side guess (S3-DESIGN-GUARDRAILS-TAB #8).
+REDACT_POLICY = "lakelink-redact-contact-pii"
 # Fictional, checksum-valid test values only (no real people).
 GUARD_SCENARIOS = {
     "allowed": "Summarize in one sentence: a cell site in sector 12 lost backhaul for 20 minutes overnight.",
@@ -190,8 +194,12 @@ def guardrails(req: GuardRequest):
         outcome = "redacted"
     else:
         outcome = "allowed"
+    policy, reason = (pol or {}).get("name"), (pol or {}).get("reason")
+    if outcome == "redacted" and not policy:
+        policy = REDACT_POLICY
+        reason = reason or "Email and phone replaced with placeholders by the transform policy on this service."
     return {"scenario": req.scenario, "prompt": prompt, "service": GUARDED_ROUTE, "outcome": outcome,
-            "policy": (pol or {}).get("name"), "reason": (pol or {}).get("reason"),
+            "policy": policy, "reason": reason,
             "response": content, "latency_ms": latency_ms, "served_model": data.get("model", "")}
 
 

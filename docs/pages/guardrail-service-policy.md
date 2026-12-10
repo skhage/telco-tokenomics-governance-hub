@@ -21,7 +21,7 @@ The guardrails demo shows a clean prompt passing, a fake SSN being redacted or b
 
 ## How it is measured
 
-Policy violation and block rate in `cdm_tmforum.tokenomics.tokenomics_governance_metrics` (planned, task S3-DOC-MV-GOVERNANCE).
+Metric view `cdm_tmforum.tokenomics.tokenomics_governance_metrics` (created 2026-12-09, S3-DOC-MV-GOVERNANCE): `policy_violation_rate` (guardrail blocks + masks / requests) and `guardrail_coverage_rate` (services with a service policy configured / services with traffic). MEASURED (W30): 0 guardrail decisions recorded in 609,922 requests; 9 of 61 services had a guardrail configured (14.8%).
 
 ## Links to add when the Page is created
 
@@ -31,5 +31,7 @@ Policy violation and block rate in `cdm_tmforum.tokenomics.tokenomics_governance
 * Project plan: resources/project_plan.md
 
 **RELATED_ASSETS**
-* cdm_tmforum.tokenomics.tokenomics_governance_metrics (planned)
+* cdm_tmforum.tokenomics.tokenomics_governance_metrics
+* Page: Policy violation (guardrail)
+* Page: Guardrail coverage
 * App lakelink-mobile-ai-hub, Guardrails tab (planned)

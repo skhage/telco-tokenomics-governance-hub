@@ -65,7 +65,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Waste found\n",
-                "Token concentration and oversized context on real Unity Gateway traffic."
+                "Concentration disclosure (W30): one masked requester = 91.7% of tokens, top 5 = 99.3%. Tiles group by model, tier and waste type, not by person or team."
               ]
             }
           },

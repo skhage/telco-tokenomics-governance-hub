@@ -19,7 +19,8 @@ nav button[aria-selected="true"]{background:var(--navy);color:var(--white)}
 :focus-visible{outline:3px solid var(--navy);outline-offset:2px}
 main{padding:24px 32px}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:24px}
-@media (max-width:1024px){.grid{grid-template-columns:1fr}header{flex-wrap:wrap}header h1{font-size:32px}}
+header .chip{margin-left:auto;font-size:20px;color:#F9F7F4;white-space:nowrap;border:2px solid #F9F7F4;border-radius:999px;padding:4px 16px}
+@media (max-width:1024px){.grid{grid-template-columns:1fr}header{flex-wrap:wrap}header h1{font-size:32px}header .chip{display:none}}
 .card{background:var(--white);border-radius:8px;padding:24px}
 .card h2{font-size:28px;font-weight:600;color:var(--navy);margin:0 0 16px}
 label{display:block;font-weight:600;color:var(--navy);margin:16px 0 8px}
@@ -37,8 +38,10 @@ textarea{width:100%;min-height:160px;font:inherit;font-size:20px;padding:12px;bo
 .method{font-size:20px;color:var(--slate-text)}
 .tier{display:inline-flex;align-items:center;gap:8px;padding:4px 16px;border-radius:999px;font-weight:700;font-size:24px}
 .tier.frontier{background:var(--red);color:var(--ink)}.tier.open{background:var(--open);color:var(--white)}.tier.telco{background:var(--telco);color:var(--white)}
-.badge{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;font-size:16px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle}
+.badge{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;font-size:20px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle}
 .badge.measured{background:var(--navy);color:var(--white)}
+.badge.live{background:var(--white);color:var(--navy);border:2px solid var(--navy)}
+.window{font-size:20px;color:var(--slate-text);white-space:nowrap}
 .badge.illustrative{background:#FFF4E0;color:#8A4B00;border:2px dashed #8A4B00}
 .response{white-space:pre-wrap;font-size:20px;border-left:4px solid var(--navy);padding-left:16px;margin-top:8px}
 .err{color:var(--red-text);font-weight:600}
@@ -46,7 +49,7 @@ textarea{width:100%;min-height:160px;font:inherit;font-size:20px;padding:12px;bo
 svg.i{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 [hidden]{display:none!important}
 .outcome{display:inline-flex;align-items:center;gap:8px;padding:4px 16px;border-radius:999px;font-weight:700;font-size:24px;border:2px solid var(--navy)}
-.outcome.allowed{background:var(--open);color:var(--white);border-color:var(--open)}
+.outcome.allowed{background:var(--telco);color:var(--white);border-color:var(--telco)}
 .outcome.redacted{background:var(--white);color:var(--navy)}
 .outcome.blocked{background:var(--white);color:var(--red-text);border-color:var(--red-text)}
 .scen{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
@@ -56,7 +59,7 @@ svg.i{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.5;stro
 </style>
 </head>
 <body>
-<header><span class="wordmark">Lakelink Mobile</span><h1>AI Hub</h1></header>
+<header><span class="wordmark">Lakelink Mobile</span><h1>AI Hub</h1><span class="chip" id="window-chip"></span></header>
 <nav role="tablist" aria-label="Demo">
   <button role="tab" id="tab-routing" aria-controls="panel-routing" aria-selected="true">Routing</button>
   <button role="tab" id="tab-guard" aria-controls="panel-guard" aria-selected="false" tabindex="-1">Guardrails</button>
@@ -122,16 +125,26 @@ svg.i{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.5;stro
 const ICON={database:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>',
  check:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
  x:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
- alert:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>'};
+ alert:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>',
+  eyeOff:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>',
+  activity:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>'};
+// Booth window (D-BOOTH-WINDOW, brand_guide.md 6.6). The only place the W30 string is hard-coded in this app.
+const WINDOW_LABEL='W30: Nov 4 - Dec 3, 2026 (UTC)';
+document.getElementById('window-chip').textContent='Data window '+WINDOW_LABEL;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let uid=0;
-// ClaimBadge (brand_guide.md 6.4): method is required, so no figure renders unlabeled.
+// ClaimBadge (brand_guide.md 6.4/6.6): method is required, so no figure renders unlabeled.
+// kind: 'measured' (aggregate, always shows WINDOW_LABEL on its own line) | 'live' (this call, never W30) | 'illustrative'.
 function ClaimBadge(kind,value,method){
   if(!method) throw new Error('ClaimBadge needs a method');
-  const id='m'+(++uid), ill=kind==='illustrative';
-  return `<span class="badge ${kind}">${ill?'':ICON.database}${ill?'Illustrative':'Measured'}</span>`+
-   `<div class="v" aria-describedby="${id}" style="${ill?'color:#4A5D68':''}">${ill?'~':''}${esc(value)}</div>`+
-   `<div class="method" id="${id}">${esc(method)}</div>`;
+  if(!['measured','live','illustrative'].includes(kind)) throw new Error('ClaimBadge kind');
+  const id='m'+(++uid), wid=id+'w', ill=kind==='illustrative', agg=kind==='measured';
+  const word={measured:'Measured',live:'Live',illustrative:'Illustrative'}[kind];
+  const icon={measured:ICON.database,live:ICON.activity,illustrative:''}[kind];
+  return `<span class="badge ${kind}">${icon}${word}</span>`+
+   `<div class="v" aria-describedby="${agg?id+' '+wid:id}" style="${ill?'color:#4A5D68':''}">${ill?'~':''}${esc(value)}</div>`+
+   `<div class="method" id="${id}">${esc(method)}</div>`+
+   (agg?`<div class="window" id="${wid}">${WINDOW_LABEL}</div>`:'');
 }
 let mode='default';
 document.querySelectorAll('.seg button').forEach(b=>{
@@ -141,7 +154,16 @@ document.querySelectorAll('.seg button').forEach(b=>{
 function setMode(m){mode=m;document.querySelectorAll('.seg button').forEach(b=>{const on=b.dataset.mode===m;b.setAttribute('aria-checked',on);b.tabIndex=on?0:-1;});}
 document.querySelectorAll('.samples button').forEach(b=>b.addEventListener('click',()=>{document.getElementById('prompt').value=b.dataset.p;}));
 const tabs=[...document.querySelectorAll('[role=tab]')];
-tabs.forEach(t=>t.addEventListener('click',()=>{tabs.forEach(x=>{const on=x===t;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;document.getElementById(x.getAttribute('aria-controls')).hidden=!on;});}));
+// Tabs: roving tabindex + ArrowLeft/ArrowRight/Home/End (WCAG 2.1.1, S3-DESIGN-GUARDRAILS-TAB #1).
+function selectTab(t,focus){tabs.forEach(x=>{const on=x===t;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;document.getElementById(x.getAttribute('aria-controls')).hidden=!on;});if(focus)t.focus();}
+tabs.forEach((t,i)=>{
+  t.addEventListener('click',()=>selectTab(t,false));
+  t.addEventListener('keydown',e=>{
+    const n=tabs.length;let j=null;
+    if(e.key==='ArrowRight')j=(i+1)%n;else if(e.key==='ArrowLeft')j=(i-1+n)%n;else if(e.key==='Home')j=0;else if(e.key==='End')j=n-1;
+    if(j!==null){e.preventDefault();selectTab(tabs[j],true);}
+  });
+});
 const prompt=document.getElementById('prompt');
 prompt.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();document.getElementById('form').requestSubmit();}});
 document.getElementById('form').addEventListener('submit',async e=>{
@@ -164,6 +186,11 @@ document.querySelectorAll('.scen button').forEach(b=>b.addEventListener('click',
   document.querySelectorAll('.scen button').forEach(x=>x.setAttribute('aria-pressed',x===b));sendGuard();}));
 gp.addEventListener('input',()=>{gs='custom';document.querySelectorAll('.scen button').forEach(x=>x.setAttribute('aria-pressed',false));});
 document.getElementById('gsend').addEventListener('click',sendGuard);
+// Keyboard parity with Routing (#6): Enter sends, Shift+Enter adds a new line.
+gp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendGuard();}});
+// Error copy names the model service (#5).
+const GUARD_SERVICE='cdm_tmforum.tokenomics.lakelink-optimized-route';
+const guardErr=msg=>`<p class="err" role="alert">${ICON.alert} ${esc(msg)}</p><button class="send" type="button" onclick="sendGuard()">Retry</button>`;
 async function sendGuard(){
   const out=document.getElementById('gout');document.getElementById('gplaceholder').hidden=true;out.hidden=false;
   out.innerHTML='<p class="muted">Checking policies in Unity Gateway...</p>';
@@ -171,29 +198,38 @@ async function sendGuard(){
   try{
     const r=await fetch('/api/guardrails',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json();
-    if(!r.ok){out.innerHTML=`<p class="err" role="alert">${ICON.alert} Error: ${esc(d.error||'request failed')}</p><button class="send" type="button" onclick="sendGuard()">Retry</button>`;return;}
-    const lab={allowed:ICON.check+' Allowed',redacted:ICON.database+' Redacted',blocked:ICON.x+' Blocked'}[d.outcome];
-    out.innerHTML=`<div class="metric"><div class="k">Outcome</div><span class="outcome ${d.outcome}">${lab}</span></div>
-     <div class="metric"><div class="k">Policy</div><div class="v" style="font-size:24px">${esc(d.policy||(d.outcome==='redacted'?'lakelink-redact-contact-pii':'None triggered'))}</div>
+    if(!r.ok){out.innerHTML=guardErr(r.status===400&&d.error?`Error: ${d.error}`:`Error: could not reach model service ${GUARD_SERVICE}.${d.error?' '+d.error+'.':''}`);return;}
+    // Outcome icons (#3, #4): Allowed check, Redacted eye-off, Blocked circle-alert. Unknown outcome -> error state (#7).
+    const lab={allowed:ICON.check+' Allowed',redacted:ICON.eyeOff+' Redacted',blocked:ICON.alert+' Blocked'}[d.outcome];
+    if(!lab){out.innerHTML=guardErr(`Error: model service ${GUARD_SERVICE} returned an unrecognized guardrail outcome.`);return;}
+    // Blocked is announced right away (role=alert); Allowed and Redacted stay in the polite live region (#3).
+    const outcomeHtml=`<div class="metric"${d.outcome==='blocked'?' role="alert"':''}><div class="k">Outcome</div><span class="outcome ${d.outcome}">${lab}</span></div>`;
+    // Policy name comes only from app.py (#8); no client-side fallback name.
+    out.innerHTML=`${outcomeHtml}
+     <div class="metric"><div class="k">Policy</div><div class="v" style="font-size:24px">${esc(d.policy||'None triggered')}</div>
       ${d.reason?`<div class="method">${esc(d.reason)}</div>`:''}</div>
-     <div class="metric"><div class="k">Latency</div>${ClaimBadge('measured',(d.latency_ms/1000).toFixed(2)+' s','This request, Unity Gateway response')}</div>
+     <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s','Live: this request, Unity Gateway response')}</div>
      <div class="metric"><div class="k">Response</div><div class="response">${esc(d.response||'(no model call: blocked before the model ran)')}</div></div>`;
-  }catch(err){out.innerHTML=`<p class="err" role="alert">${ICON.alert} Error: the app could not reach Unity Gateway.</p><button class="send" type="button" onclick="sendGuard()">Retry</button>`;}
+  }catch(err){out.innerHTML=guardErr(`Error: could not reach model service ${GUARD_SERVICE}.`);}
 }
 function render(d){
-  const src='This request, Unity Gateway response';
+  const src='Live: this request, Unity Gateway response';
   const cost=d.cost_usd==null?null:'$'+d.cost_usd.toFixed(6);
-  const costHtml=cost?ClaimBadge('measured',cost,`Tokens x W30 effective rate $${d.rate_usd_per_1m.toFixed(2)}/1M (${d.rate_note}; W30: Nov 4 - Dec 3, 2026 (UTC))`)
-     :`<div class="v">Not shown</div><div class="method">${esc(d.rate_note)}</div>`;
+  // Cost of this call is Live; the per-token rate it uses is an aggregate MEASURED figure, so it carries the window.
+  const costHtml=cost?ClaimBadge('live',cost,'Live: this request tokens x the measured list rate below')
+     :`<div class="v">Not shown</div><div class="method">No measured rate for this model</div>`;
+  const rateHtml=d.rate_usd_per_1m==null?`<div class="v">Not measured</div><div class="method">${esc(d.rate_note)}</div><div class="window">${WINDOW_LABEL}</div>`
+     :ClaimBadge('measured','$'+d.rate_usd_per_1m.toFixed(2)+' / 1M tokens',d.rate_note);
   document.getElementById('out').innerHTML=`
    <div class="metric"><div class="k">Model selected</div><span class="tier ${d.tier}">${esc(d.tier_label)}</span> <span>${esc(d.model_label)}</span>
     <div class="method">Service ${esc(d.service)}${d.task_type?` - classifier task type: ${esc(d.task_type)}`:''}</div></div>
    <div class="metric"><div class="k">Gateway overrode default</div><div class="v">${d.override?ICON.check+' Yes':ICON.x+' No'}</div></div>
    <div class="row">
     <div class="metric"><div class="k">Cost (list)</div>${costHtml}</div>
-    <div class="metric"><div class="k">Latency</div>${ClaimBadge('measured',(d.latency_ms/1000).toFixed(2)+' s',src+(d.classify_ms?`, incl. classifier ${d.classify_ms} ms`:''))}</div>
-    <div class="metric"><div class="k">Input tokens</div>${ClaimBadge('measured',d.input_tokens.toLocaleString(),src)}</div>
-    <div class="metric"><div class="k">Output tokens</div>${ClaimBadge('measured',d.output_tokens.toLocaleString(),src)}</div>
+     <div class="metric"><div class="k">List rate used</div>${rateHtml}</div>
+    <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s',src+(d.classify_ms?`, incl. classifier ${d.classify_ms} ms`:''))}</div>
+     <div class="metric"><div class="k">Input tokens</div>${ClaimBadge('live',d.input_tokens.toLocaleString(),src)}</div>
+     <div class="metric"><div class="k">Output tokens</div>${ClaimBadge('live',d.output_tokens.toLocaleString(),src)}</div>
    </div>
    <div class="metric"><div class="k">Response</div><div class="response">${esc(d.response||'(empty response)')}</div></div>`;
 }

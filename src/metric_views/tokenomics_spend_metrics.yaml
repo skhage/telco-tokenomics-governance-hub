@@ -7,30 +7,38 @@ version: 1.1
 comment: >-
   Lakelink Mobile AI Tokenomics Hub - KPI family Spend and tokens (KPI-TOTAL-AI-SPEND, KPI-TOKENS-PROCESSED,
   KPI-COST-PER-1K-TOKENS, KPI-COST-PER-INFERENCE, KPI-FRONTIER-SHARE-REQUESTS, KPI-FRONTIER-SHARE-SPEND).
-  Real usage only (directive 10, D-SCOPE-REAL-USAGE): request/token rows from cdm_tmforum.tokenomics.tokenomics_gateway_usage_v
-  (built-in system.ai_gateway.usage, masked, this workspace) unioned with list-price cost rows from
-  cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v (system.billing.usage x system.billing.list_prices; list price, not negotiated).
+  Real usage only (directive 10, D-SCOPE-REAL-USAGE): request/token rows from the frozen W30 snapshot cdm_tmforum.tokenomics.tokenomics_w30_usage_agg
+  (built-in system.ai_gateway.usage, masked, this workspace) unioned with list-price cost rows from the frozen W30 snapshot
+  cdm_tmforum.tokenomics.tokenomics_w30_endpoint_cost_daily (system.billing.usage x system.billing.list_prices; list price, not negotiated).
+  W30 snapshots only, no live branch (D-MV-W30-ONLY); post-W30 LIVE figures come from tokenomics_gateway_usage_v.
   Booth figures use window W30 = event/usage date 2026-11-04..2026-12-03 UTC (D-BOOTH-WINDOW); filter in_booth_window_w30 = true.
-  Every figure from this view is MEASURED (D-SCALE-CLAIMS). Frontier tier is matched by model name (opus, sonnet, gpt-5, gpt-6, gemini-*-pro), provisional until S1-DOC-KPI-CLAIM-LABELS.
+  Every figure from this view is MEASURED (D-SCALE-CLAIMS). Model tier = model-name rule v1 (S1-DOC-KPI-CLAIM-LABELS): embedding first, then whole-token nano|mini|haiku|flash|lite = other_proprietary, then frontier = opus, sonnet, gpt-5, gpt-6, gemini-*-pro.
   Sources: FinOps Foundation FinOps for AI (https://www.finops.org/framework/technology-categories/ai/); Databricks AI Gateway usage tracking and billing system tables docs.
   Model-request KPIs (S1-DOC-MV-MCP-SPLIT, D-SCALE-CLAIMS amended 2026-12-07): booth frontier request share and cost per inference use model_request_count
   (usage rows with a destination model), which excludes MCP tool calls (gateway_service_type MCP_SERVICE, 0 tokens) and model-less errors;
   MCP tool calls are counted separately as mcp_tool_call_count (Empowerment).
-  Owner @doc-sme (S1-DOC-MV-SPEND, S1-DOC-MV-MCP-SPLIT).
+  Owner @doc-sme (S1-DOC-MV-SPEND, S1-DOC-MV-MCP-SPLIT). [telco_project=tokenomics_governance_hub]
 source: |-
+  WITH usage_rows AS (
+    SELECT event_date, endpoint_name, billed_endpoint, destination_model, api_type, is_error, service_type,
+           request_count, total_tokens, input_tokens, output_tokens, cache_read_input_tokens
+    FROM cdm_tmforum.tokenomics.tokenomics_w30_usage_agg
+    ),
+  cost_rows AS (
+    SELECT usage_date, billed_endpoint, serving_type, usage_type, list_cost_usd FROM cdm_tmforum.tokenomics.tokenomics_w30_endpoint_cost_daily)
   SELECT 'usage' AS record_type, event_date AS activity_date, endpoint_name, billed_endpoint,
          destination_model AS model_name, api_type, is_error, service_type AS gateway_service_type,
          CAST(NULL AS STRING) AS serving_type, CAST(NULL AS STRING) AS usage_type,
-         COUNT(*) AS request_count, SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens,
+         SUM(request_count) AS request_count, SUM(total_tokens) AS total_tokens, SUM(input_tokens) AS input_tokens,
          SUM(output_tokens) AS output_tokens, SUM(cache_read_input_tokens) AS cache_read_input_tokens,
          CAST(0 AS DECIMAL(38,6)) AS list_cost_usd
-  FROM cdm_tmforum.tokenomics.tokenomics_gateway_usage_v
+  FROM usage_rows
   GROUP BY ALL
   UNION ALL
   SELECT 'billing', usage_date, billed_endpoint, billed_endpoint,
          regexp_replace(billed_endpoint, '^databricks-', ''), CAST(NULL AS STRING), CAST(NULL AS BOOLEAN), CAST(NULL AS STRING),
          serving_type, usage_type, 0, 0, 0, 0, 0, list_cost_usd
-  FROM cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v
+  FROM cost_rows
 dimensions:
   - name: record_type
     expr: record_type
@@ -58,8 +66,8 @@ dimensions:
     expr: model_name
     comment: Destination model for usage rows; billed endpoint without the databricks- prefix for billing rows. NULL on usage rows where the gateway recorded no model (mostly failed requests).
   - name: model_tier
-    expr: CASE WHEN model_name IS NULL THEN 'unknown' WHEN regexp_replace(lower(coalesce(model_name,'')),'[ ._]','-') rlike 'opus|sonnet|gpt-5|gpt-6|gemini-[0-9-]*pro' THEN 'frontier' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike 'llama|qwen|gpt-oss|gemma|mistral|openjev' THEN 'open_weight' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike 'gte|bge|embedding' THEN 'embedding' ELSE 'other_proprietary' END
-    comment: Provisional cost tier by model-name rule (D-SCALE-CLAIMS); frontier = opus, sonnet, gpt-5, gpt-6, gemini-*-pro. Final tier list owned by S1-DOC-KPI-CLAIM-LABELS.
+    expr: CASE WHEN model_name IS NULL THEN 'unknown' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike 'embedding|gte|bge' THEN 'embedding' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike '(^|-)(nano|mini|haiku|flash|lite)(-|$)' THEN 'other_proprietary' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike 'opus|sonnet|gpt-5|gpt-6|gemini-[0-9-]*pro' THEN 'frontier' WHEN regexp_replace(lower(model_name),'[ ._]','-') rlike 'llama|qwen|gpt-oss|gemma|mistral|openjev' THEN 'open_weight' ELSE 'other_proprietary' END
+    comment: Cost tier by model-name rule v1 (S1-DOC-KPI-CLAIM-LABELS)
     synonyms: [tier, model class]
   - name: api_type
     expr: api_type

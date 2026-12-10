@@ -1,0 +1,143 @@
+# Lakelink Mobile AI Tokenomics Hub - metric view cdm_tmforum.tokenomics.tokenomics_governance_metrics
+# Created by @doc-sme (S3-DOC-MV-GOVERNANCE, 2026-12-09) with:
+#   CREATE OR REPLACE VIEW cdm_tmforum.tokenomics.tokenomics_governance_metrics WITH METRICS LANGUAGE YAML AS $$ <this file> $$
+# Placeholders (S1-DEVOPS-W30-PARAM): ${booth_window_start}=2026-11-04, ${booth_window_end}=2026-12-04,
+#   ${workspace_id}=this workspace id (system.ai_gateway.usage scope; same value tokenomics_gateway_usage_v uses). Substitute before CREATE.
+version: 1.1
+comment: >-
+  Lakelink Mobile AI Tokenomics Hub - KPI family Governance (pillar 3): KPI-POLICY-VIOLATION-RATE, guardrail coverage,
+  permission-denied rate and rate-limited rate. Two measurement sources kept apart by measurement_source and per-measure
+  filters: (1) request_outcome = daily request outcomes from cdm_tmforum.tokenomics.tokenomics_gov_request_outcomes_v
+  (S3-GOV-QUERY; built on the masked view tokenomics_gateway_usage_v over built-in system.ai_gateway.usage), classified
+  from service_policy_results decisions and HTTP status codes; (2) guardrail_config = one row per UTC day x Unity Gateway
+  service from built-in system.ai_gateway.usage (this workspace) with a flag for model_metadata.config.service_policies
+  configured; services appear only as a SHA-256 key, never by name. Real traffic only, no synthetic data (directive 10);
+  booth figures filter in_booth_window_w30 = true (D-BOOTH-WINDOW, MEASURED per D-SCALE-CLAIMS); post-W30 figures are LIVE
+  (D-MV-W30-ONLY). Sources: Databricks docs AI Gateway usage system table (https://docs.databricks.com/aws/en/ai-gateway/),
+  Unity Gateway concepts (https://docs.databricks.com/aws/en/unity-gateway/concepts/); NIST AI RMF 1.0 Measure function
+  (https://www.nist.gov/itl/ai-risk-management-framework). Owner @doc-sme (S3-DOC-MV-GOVERNANCE).
+  [telco_project=tokenomics_governance_hub]
+source: |-
+  SELECT 'request_outcome' AS measurement_source, event_date, service_label, requester_type, auth_mode, governance_outcome,
+         size(policy_names) > 0 AS policy_evaluated, requests, total_tokens,
+         CAST(NULL AS STRING) AS service_key, CAST(NULL AS BOOLEAN) AS has_service_policy_config
+  FROM cdm_tmforum.tokenomics.tokenomics_gov_request_outcomes_v
+  UNION ALL
+  SELECT 'guardrail_config' AS measurement_source, CAST(event_time AS DATE) AS event_date,
+         CAST(NULL AS STRING) AS service_label, CAST(NULL AS STRING) AS requester_type, CAST(NULL AS STRING) AS auth_mode,
+         CAST(NULL AS STRING) AS governance_outcome, CAST(NULL AS BOOLEAN) AS policy_evaluated,
+         COUNT(1) AS requests, CAST(NULL AS BIGINT) AS total_tokens,
+         sha2(coalesce(service_name, endpoint_name, 'unknown'), 256) AS service_key,
+         coalesce(max(size(model_metadata.config.service_policies) > 0), false) AS has_service_policy_config
+  FROM system.ai_gateway.usage
+  WHERE workspace_id = '${workspace_id}'
+  GROUP BY CAST(event_time AS DATE), sha2(coalesce(service_name, endpoint_name, 'unknown'), 256)
+dimensions:
+  - name: measurement_source
+    expr: measurement_source
+    comment: "request_outcome = daily request outcome rows (violation, denial, rate-limit measures); guardrail_config = day x service rows (guardrail coverage measures). Each measure reads only its own source."
+  - name: event_date
+    expr: event_date
+    comment: UTC date of the gateway requests (event_time).
+  - name: event_month
+    expr: DATE_TRUNC('MONTH', event_date)
+    comment: UTC calendar month of event_date.
+    format:
+      type: date
+      date_format: locale_short_month
+  - name: in_booth_window_w30
+    expr: event_date >= DATE'${booth_window_start}' AND event_date < DATE'${booth_window_end}'
+    comment: True inside canonical booth window W30 (Nov 4 - Dec 3, 2026 UTC, D-BOOTH-WINDOW). Rows on or after Dec 4, 2026 are LIVE (D-MV-W30-ONLY) and are never added to W30 totals.
+    synonyms: [W30, booth window]
+  - name: service_label
+    expr: service_label
+    comment: Aliased Unity Gateway service or endpoint (privacy rule PR-2). request_outcome rows only.
+    synonyms: [service, endpoint]
+  - name: requester_type
+    expr: requester_type
+    comment: USER or SERVICE_PRINCIPAL as logged by the gateway; identities are never exposed. request_outcome rows only.
+  - name: auth_mode
+    expr: auth_mode
+    comment: Authentication mode logged by the gateway (OAUTH, PAT or null). request_outcome rows only.
+  - name: governance_outcome
+    expr: governance_outcome
+    comment: "POLICY_BLOCKED / POLICY_MASKED (service policy decision), PERMISSION_DENIED (401/403), RATE_LIMITED (429), SERVER_ERROR (>=500), CLIENT_ERROR (other 4xx), ALLOWED. request_outcome rows only."
+    synonyms: [outcome, governance class]
+  - name: policy_evaluated
+    expr: policy_evaluated
+    comment: True when at least one service policy (guardrail) evaluated the requests in the row. request_outcome rows only.
+measures:
+  - name: request_count
+    expr: SUM(requests) FILTER (WHERE measurement_source = 'request_outcome')
+    comment: Gateway request rows (count of system.ai_gateway.usage rows; request_id is not unique per row). Denominator for every rate below.
+    synonyms: [requests]
+  - name: policy_evaluated_requests
+    expr: COALESCE(SUM(requests) FILTER (WHERE measurement_source = 'request_outcome' AND policy_evaluated), 0)
+    comment: Requests that at least one guardrail (service policy) evaluated, from service_policy_results.
+  - name: policy_blocked_requests
+    expr: COALESCE(SUM(requests) FILTER (WHERE measurement_source = 'request_outcome' AND governance_outcome = 'POLICY_BLOCKED'), 0)
+    comment: Requests a guardrail blocked (decision matching BLOCK, DENY, REJECT or FAIL).
+    synonyms: [guardrail blocks]
+  - name: policy_masked_requests
+    expr: COALESCE(SUM(requests) FILTER (WHERE measurement_source = 'request_outcome' AND governance_outcome = 'POLICY_MASKED'), 0)
+    comment: Requests a guardrail allowed after masking content (decision matching MASK, REDACT or ANONYM), e.g. PII redaction.
+    synonyms: [redactions]
+  - name: policy_violation_count
+    expr: MEASURE(policy_blocked_requests) + MEASURE(policy_masked_requests)
+    comment: Requests where a guardrail found a violation and blocked or masked it.
+  - name: policy_violation_rate
+    expr: MEASURE(policy_violation_count) / NULLIF(MEASURE(request_count), 0)
+    comment: KPI-POLICY-VIOLATION-RATE = guardrail blocked + masked requests / all gateway requests. 0 in W30 because no service policy decisions were recorded; it fills in once guardrails run on Lakelink Mobile services (S3-GUARDRAILS).
+    synonyms: [policy violation rate, non-compliant request rate, governance breach rate]
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 3
+  - name: permission_denied_requests
+    expr: COALESCE(SUM(requests) FILTER (WHERE measurement_source = 'request_outcome' AND governance_outcome = 'PERMISSION_DENIED'), 0)
+    comment: Requests rejected with HTTP 401 or 403 (caller lacked EXECUTE or failed authentication).
+  - name: permission_denied_rate
+    expr: MEASURE(permission_denied_requests) / NULLIF(MEASURE(request_count), 0)
+    comment: HTTP 401/403 requests / all gateway requests. Evidence that UC permissions on model services are enforced.
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 3
+  - name: rate_limited_requests
+    expr: COALESCE(SUM(requests) FILTER (WHERE measurement_source = 'request_outcome' AND governance_outcome = 'RATE_LIMITED'), 0)
+    comment: Requests rejected with HTTP 429. A 429 can come from a gateway rate limit or from upstream provider throttling; the usage table does not separate the two.
+    synonyms: [throttled requests]
+  - name: rate_limited_rate
+    expr: MEASURE(rate_limited_requests) / NULLIF(MEASURE(request_count), 0)
+    comment: HTTP 429 requests / all gateway requests.
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 3
+  - name: governance_rejection_rate
+    expr: (MEASURE(policy_blocked_requests) + MEASURE(permission_denied_requests) + MEASURE(rate_limited_requests)) / NULLIF(MEASURE(request_count), 0)
+    comment: Requests stopped by a governance control (guardrail block, 401/403 denial or 429 limit) / all gateway requests. Excludes server and other client errors.
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 3
+  - name: services_observed
+    expr: COUNT(DISTINCT service_key) FILTER (WHERE measurement_source = 'guardrail_config')
+    comment: Distinct Unity Gateway services (service_name, else endpoint_name, hashed) that received traffic in the period. Raw names, so the count can be higher than distinct aliased service_label values.
+  - name: services_with_guardrails
+    expr: COUNT(DISTINCT service_key) FILTER (WHERE measurement_source = 'guardrail_config' AND has_service_policy_config)
+    comment: Distinct services that had at least one service policy (guardrail) configured on a request in the period (model_metadata.config.service_policies).
+    synonyms: [guarded services]
+  - name: guardrail_coverage_rate
+    expr: MEASURE(services_with_guardrails) / NULLIF(MEASURE(services_observed), 0)
+    comment: Guardrail coverage = services with a service policy configured / services with traffic, same period. Configured is not the same as decisions recorded; see policy_evaluated_requests.
+    synonyms: [guardrail coverage]
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 1

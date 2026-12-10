@@ -8,52 +8,37 @@ version: 1.1
 comment: >-
   Lakelink Mobile AI Tokenomics Hub - KPI family Waste and routing opportunity (KPI-ROUTING-SAVINGS-OPPORTUNITY,
   KPI-OVERSIZED-CONTEXT-SHARE, KPI-FRONTIER-SHORT-ANSWER-SHARE, KPI-ERROR-RETRY-RATE, KPI-LOW-CACHE-REUSE-SHARE).
-  Real usage only (directive 10, D-SCOPE-REAL-USAGE): requests from cdm_tmforum.tokenomics.tokenomics_gateway_usage_v
-  (built-in system.ai_gateway.usage, masked, this workspace) priced with FOUNDATION_MODEL TOKEN list-price cost from
-  cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v (system.billing.usage x system.billing.list_prices), allocated
+  Real usage only (directive 10, D-SCOPE-REAL-USAGE): requests from the frozen W30 snapshot cdm_tmforum.tokenomics.tokenomics_w30_usage_agg
+  (built-in system.ai_gateway.usage, masked, this workspace) priced with FOUNDATION_MODEL TOKEN list-price cost from the frozen W30 snapshot
+  cdm_tmforum.tokenomics.tokenomics_w30_endpoint_cost_daily (system.billing.usage x system.billing.list_prices), W30 snapshots only, no live branch (D-MV-W30-ONLY), allocated
   pro rata by gateway tokens per endpoint-day. COMPUTE_TIME is excluded from the frontier side (CFO-Q-20261204-1 b).
   Each request falls in exactly one waste_category (precedence error_retry > oversized_context > frontier_short_answer >
   low_cache_reuse > frontier_other > no_waste_signal; thresholds from S1-WASTE-SIGNALS). Savings: quality-gated savings
   count only requests with quality evidence (MLflow eval, S2-MLFLOW-EXP) and are $0 until that evidence exists; the
   ungated upper bound is not a booth figure. Booth figures filter in_booth_window_w30 = true (D-BOOTH-WINDOW) and are
-  MEASURED (D-SCALE-CLAIMS); annualized = W30 x 365/30. Frontier tier by model name, provisional (S1-DOC-KPI-CLAIM-LABELS).
+  MEASURED (D-SCALE-CLAIMS); annualized = W30 x 365/30. Model tier = model-name rule v1 (S1-DOC-KPI-CLAIM-LABELS).
   Sources: FinOps Foundation FinOps for AI (https://www.finops.org/framework/technology-categories/ai/); Databricks AI Gateway
-  usage tracking and billing system tables docs. Owner @doc-sme (S1-DOC-MV-ROUTING).
+  usage tracking and billing system tables docs. Owner @doc-sme (S1-DOC-MV-ROUTING). [telco_project=tokenomics_governance_hub]
 source: |-
-  WITH u AS (
-    SELECT event_date, billed_endpoint, endpoint_name, destination_model AS model_name, is_error,
-           total_tokens, input_tokens, output_tokens, cache_read_input_tokens,
-           CASE WHEN destination_model IS NULL THEN 'unknown'
-                WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'opus|sonnet|gpt-5|gpt-6|gemini-[0-9-]*pro' THEN 'frontier'
-                WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'llama|qwen|gpt-oss|gemma|mistral|openjev' THEN 'open_weight'
-                WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'gte|bge|embedding' THEN 'embedding'
-                ELSE 'other_proprietary' END AS model_tier
-    FROM cdm_tmforum.tokenomics.tokenomics_gateway_usage_v),
-  c AS (
-    SELECT *, CASE
-        WHEN is_error THEN 'error_retry'
-        WHEN total_tokens > 100000 THEN 'oversized_context'
-        WHEN model_tier = 'frontier' AND output_tokens <= 256 THEN 'frontier_short_answer'
-        WHEN input_tokens >= 1024 AND coalesce(cache_read_input_tokens, 0) < 0.5 * input_tokens THEN 'low_cache_reuse'
-        WHEN model_tier = 'frontier' THEN 'frontier_other'
-        ELSE 'no_waste_signal' END AS waste_category
-    FROM u),
+  WITH cost_all AS (
+    SELECT * FROM cdm_tmforum.tokenomics.tokenomics_w30_endpoint_cost_daily),
   agg AS (
-    SELECT event_date, billed_endpoint, endpoint_name, model_name, model_tier, waste_category,
-           COUNT(*) AS request_count, SUM(coalesce(total_tokens,0)) AS total_tokens, SUM(coalesce(input_tokens,0)) AS input_tokens,
+    SELECT event_date, billed_endpoint, endpoint_name, destination_model AS model_name,
+           CASE WHEN destination_model IS NULL THEN 'unknown' WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'embedding|gte|bge' THEN 'embedding' WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike '(^|-)(nano|mini|haiku|flash|lite)(-|$)' THEN 'other_proprietary' WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'opus|sonnet|gpt-5|gpt-6|gemini-[0-9-]*pro' THEN 'frontier' WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'llama|qwen|gpt-oss|gemma|mistral|openjev' THEN 'open_weight' ELSE 'other_proprietary' END AS model_tier,
+           waste_category, SUM(request_count) AS request_count, SUM(coalesce(total_tokens,0)) AS total_tokens, SUM(coalesce(input_tokens,0)) AS input_tokens,
            SUM(coalesce(output_tokens,0)) AS output_tokens, SUM(coalesce(cache_read_input_tokens,0)) AS cache_read_input_tokens
-    FROM c GROUP BY ALL),
+    FROM cdm_tmforum.tokenomics.tokenomics_w30_usage_agg GROUP BY ALL),
   day_tok AS (SELECT event_date, billed_endpoint, SUM(total_tokens) AS ep_day_tokens FROM agg GROUP BY ALL),
   cost AS (
     SELECT usage_date, billed_endpoint, SUM(list_cost_usd) AS ep_day_token_cost_usd
-    FROM cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v
+    FROM cost_all
     WHERE serving_type = 'FOUNDATION_MODEL' AND usage_type = 'TOKEN' GROUP BY ALL),
   ref AS (
     SELECT CAST(SUM(b.list_cost_usd) AS DOUBLE) / CAST((
-             SELECT SUM(total_tokens) FROM cdm_tmforum.tokenomics.tokenomics_gateway_usage_v
+             SELECT SUM(total_tokens) FROM cdm_tmforum.tokenomics.tokenomics_w30_usage_agg
              WHERE billed_endpoint = 'databricks-meta-llama-3-3-70b-instruct'
                AND event_date >= DATE'${booth_window_start}' AND event_date < DATE'${booth_window_end}') AS DOUBLE) AS ref_usd_per_token
-    FROM cdm_tmforum.tokenomics.tokenomics_endpoint_daily_cost_v b
+    FROM cost_all b
     WHERE b.billed_endpoint = 'databricks-meta-llama-3-3-70b-instruct' AND b.serving_type = 'FOUNDATION_MODEL'
       AND b.usage_date >= DATE'${booth_window_start}' AND b.usage_date < DATE'${booth_window_end}'),
   ep30 AS (
@@ -93,7 +78,7 @@ dimensions:
     comment: Destination model recorded by Unity Gateway; NULL mostly on failed requests.
   - name: model_tier
     expr: model_tier
-    comment: Provisional cost tier by model-name rule (D-SCALE-CLAIMS); frontier = opus, sonnet, gpt-5, gpt-6, gemini-*-pro; unknown = no model recorded.
+    comment: Cost tier by model-name rule v1 (S1-DOC-KPI-CLAIM-LABELS)
     synonyms: [tier, model class]
   - name: waste_category
     expr: waste_category

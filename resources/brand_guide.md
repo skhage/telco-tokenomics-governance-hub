@@ -142,6 +142,8 @@ The two labels differ in four cues at once (WCAG 1.4.1: color is never the only 
 
 Amber #8A4B00 is a label color only. Never use it for data marks (1.88:1 vs frontier red).
 
+LIVE badge (ruling 2026-12-08, S3-DESIGN-GUARDRAILS-TAB, approved as built in lakelink-mobile-ai-hub): outline pill, white #FFFFFF fill, 2px solid navy #1B3139 border, navy text (13.59:1), uppercase `LIVE`, Lucide `activity` icon, same 20px / 32px size as MEASURED. It differs from MEASURED in fill (outline vs solid), icon (activity vs database) and word, and from ILLUSTRATIVE in border style (solid vs dashed) and color. Use it for per-call figures only (latency, cost, tokens of this request). Never pair it with the W30 string.
+
 Illustrative page banner: full-width bar, tint #FFF4E0, 2px dashed amber #8A4B00 bottom border, 24px ink #11171A text (16.59:1): "Illustrative customer-scale extrapolation. Inputs are what-if values, not Lakelink Mobile actuals."
 
 ### 6.3 Dark canvas (attract loop)

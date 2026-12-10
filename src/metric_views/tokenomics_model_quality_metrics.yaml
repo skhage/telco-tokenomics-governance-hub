@@ -1,0 +1,184 @@
+# Lakelink Mobile AI Tokenomics Hub - metric view cdm_tmforum.tokenomics.tokenomics_model_quality_metrics
+# Created by @doc-sme (S1-DOC-MV-QUALITY, 2026-12-08) with:
+#   CREATE OR REPLACE VIEW cdm_tmforum.tokenomics.tokenomics_model_quality_metrics WITH METRICS LANGUAGE YAML AS $$ <this file> $$
+# Placeholders (S1-DEVOPS-W30-PARAM): ${booth_window_start}=2026-11-04, ${booth_window_end}=2026-12-04. Substitute before CREATE.
+version: 1.1
+comment: >-
+  Lakelink Mobile AI Tokenomics Hub - KPI family Model quality and reliability (KPI-MODEL-ACCURACY, KPI-GATEWAY-LATENCY,
+  KPI-COST-PER-TASK, KPI-COST-PER-SUCCESSFUL-OUTCOME, plus gateway error rate). Two measurement sources, kept apart by
+  measurement_source and by per-measure filters: (1) gateway = real request rows from cdm_tmforum.tokenomics.tokenomics_gateway_usage_v
+  (built-in system.ai_gateway.usage, masked, this workspace) for latency and error rate; (2) mlflow_eval = benchmark results
+  of MLflow experiment 'Lakelink Model Comparison' (id 1540606843592252, runs FINISHED 2026-12-06, mlflow.genai.evaluate) read
+  from built-in system.mlflow.runs_latest and system.mlflow.run_metrics_history, one row per eval tier x benchmark. Eval
+  measures are point-in-time benchmark results, not W30 traffic; booth latency/error figures filter in_booth_window_w30 = true
+  (D-BOOTH-WINDOW, MEASURED per D-SCALE-CLAIMS). Eval cost is frontier only; open and telco tiers are UNPRICED (no defensible
+  W30 rate), so no cost-ratio claim. Booth wording follows D-S2-EXIT-CRITERIA (WirelessGPT matches frontier on ticket triage at
+  lower latency; frontier wins network troubleshooting; open matches frontier on summarization). No synthetic data (directive 10).
+  Sources: Databricks docs AI Gateway usage tracking, MLflow system tables, MLflow GenAI evaluation; FinOps Foundation FinOps for AI
+  (https://www.finops.org/framework/technology-categories/ai/). Owner @doc-sme (S1-DOC-MV-QUALITY).
+  [telco_project=tokenomics_governance_hub]
+source: |-
+  WITH g AS (
+      SELECT 'gateway' AS measurement_source, event_date, endpoint_name, destination_model AS model_name,
+             CASE WHEN destination_model IS NULL THEN 'unknown'
+                  WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'opus|sonnet|gpt-5|gpt-6|gemini-[0-9-]*pro' THEN 'frontier'
+                  WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'llama|qwen|gpt-oss|gemma|mistral|openjev' THEN 'open_weight'
+                  WHEN regexp_replace(lower(destination_model),'[ ._]','-') rlike 'gte|bge|embedding' THEN 'embedding'
+                  ELSE 'other_proprietary' END AS model_tier,
+             CAST(NULL AS STRING) AS eval_tier, CAST(NULL AS STRING) AS benchmark, CAST(NULL AS DATE) AS eval_run_date,
+             is_error, destination_model IS NOT NULL AS is_model_request,
+             CAST(latency_ms AS DOUBLE) AS latency_ms, CAST(time_to_first_byte_ms AS DOUBLE) AS ttfb_ms,
+             CAST(NULL AS DOUBLE) AS accuracy, CAST(NULL AS DOUBLE) AS eval_latency_p50_s, CAST(NULL AS DOUBLE) AS eval_latency_p99_s,
+             CAST(NULL AS DOUBLE) AS tokens_per_task, CAST(NULL AS DOUBLE) AS cost_per_task_usd, CAST(NULL AS DOUBLE) AS routing_accuracy
+      FROM cdm_tmforum.tokenomics.tokenomics_gateway_usage_v),
+    m AS (
+      SELECT regexp_extract(r.run_name, '^([a-z]+)_summary$', 1) AS eval_tier,
+             CAST(r.start_time AS DATE) AS eval_run_date,
+             split_part(h.metric_name, '.', 1) AS benchmark, split_part(h.metric_name, '.', 2) AS metric,
+             max_by(h.metric_value, h.insert_time) AS metric_value
+      FROM system.mlflow.runs_latest r
+      JOIN system.mlflow.run_metrics_history h ON r.run_id = h.run_id
+      WHERE r.experiment_id = '1540606843592252' AND r.status = 'FINISHED'
+        AND r.run_name rlike '^(frontier|open|telco|classifier)_summary$'
+        AND h.metric_name rlike '^(ticket_classification|network_troubleshooting|general_summarization)[.]'
+      GROUP BY ALL),
+    e AS (
+      SELECT 'mlflow_eval' AS measurement_source, CAST(NULL AS DATE) AS event_date, CAST(NULL AS STRING) AS endpoint_name,
+             CAST(NULL AS STRING) AS model_name, CAST(NULL AS STRING) AS model_tier, eval_tier, benchmark, max(eval_run_date) AS eval_run_date,
+             CAST(NULL AS BOOLEAN) AS is_error, CAST(NULL AS BOOLEAN) AS is_model_request,
+             CAST(NULL AS DOUBLE) AS latency_ms, CAST(NULL AS DOUBLE) AS ttfb_ms,
+             max(metric_value) FILTER (WHERE metric = 'accuracy') AS accuracy,
+             max(metric_value) FILTER (WHERE metric = 'latency_p50') AS eval_latency_p50_s,
+             max(metric_value) FILTER (WHERE metric = 'latency_p99') AS eval_latency_p99_s,
+             max(metric_value) FILTER (WHERE metric = 'tokens_per_task') AS tokens_per_task,
+             max(metric_value) FILTER (WHERE metric = 'cost_per_task') AS cost_per_task_usd,
+             max(metric_value) FILTER (WHERE metric = 'routing_accuracy') AS routing_accuracy
+      FROM m GROUP BY eval_tier, benchmark)
+    SELECT * FROM g UNION ALL SELECT * FROM e
+dimensions:
+  - name: measurement_source
+    expr: measurement_source
+    comment: "gateway = real Unity Gateway request rows (latency, errors); mlflow_eval = MLflow benchmark rows (accuracy, eval latency, eval cost). Each measure reads only its own source."
+  - name: event_date
+    expr: event_date
+    comment: UTC date of the gateway request. NULL on mlflow_eval rows.
+  - name: event_month
+    expr: DATE_TRUNC('MONTH', event_date)
+    comment: UTC calendar month of event_date (gateway rows only).
+    format:
+      type: date
+      date_format: locale_short_month
+  - name: in_booth_window_w30
+    expr: event_date >= DATE'${booth_window_start}' AND event_date < DATE'${booth_window_end}'
+    comment: True for gateway rows inside canonical booth window W30 (Nov 4 - Dec 3, 2026 UTC, D-BOOTH-WINDOW). NULL on mlflow_eval rows, so filtering it to true drops eval measures; query eval measures without this filter.
+    synonyms: [W30, booth window]
+  - name: endpoint_name
+    expr: endpoint_name
+    comment: Aliased gateway endpoint name (privacy rule PR-2). Gateway rows only.
+  - name: model_name
+    expr: model_name
+    comment: Destination model recorded by Unity Gateway; NULL on most failed requests and on MCP tool calls. Gateway rows only.
+  - name: model_tier
+    expr: model_tier
+    comment: Provisional gateway cost tier by model-name rule, same as tokenomics_routing_metrics (frontier = opus, sonnet, gpt-5, gpt-6, gemini-*-pro; unknown = no model recorded). Gateway rows only.
+    synonyms: [tier]
+  - name: is_model_request
+    expr: is_model_request
+    comment: True when the gateway row has a destination model (D-SCALE-CLAIMS model-request denominator; excludes MCP tool calls and model-less errors).
+  - name: eval_tier
+    expr: eval_tier
+    comment: "Lakelink Mobile model service tier in the MLflow comparison: frontier (lakelink-frontier), open (lakelink-open), telco (lakelink-telco, WirelessGPT), classifier (lakelink-classifier). mlflow_eval rows only."
+    synonyms: [WirelessGPT, evaluated model]
+  - name: benchmark
+    expr: benchmark
+    comment: MLflow benchmark (lakelink_mc_v1) - ticket_classification (12 telco tickets), network_troubleshooting (8 Q&A, Guidelines judge), general_summarization (8 summaries, Correctness judge). mlflow_eval rows only.
+    synonyms: [task type, eval task]
+  - name: eval_run_date
+    expr: eval_run_date
+    comment: UTC date the MLflow evaluation run started. mlflow_eval rows only.
+measures:
+  - name: gateway_request_count
+    expr: COUNT(1) FILTER (WHERE measurement_source = 'gateway')
+    comment: Gateway usage rows (request_id is not unique, so rows not distinct ids).
+    synonyms: [requests]
+  - name: model_request_count
+    expr: COUNT(1) FILTER (WHERE measurement_source = 'gateway' AND is_model_request)
+    comment: Gateway rows with a destination model (D-SCALE-CLAIMS denominator).
+  - name: error_count
+    expr: COUNT(1) FILTER (WHERE measurement_source = 'gateway' AND is_error)
+    comment: Gateway rows with status_code >= 400.
+  - name: error_rate
+    expr: MEASURE(error_count) / NULLIF(MEASURE(gateway_request_count), 0)
+    comment: Gateway error rate = status_code >= 400 rows / all gateway rows (canonical W30 figure in D-BOOTH-WINDOW). Errors are a reliability and retry-waste signal.
+    synonyms: [failure rate]
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 2
+  - name: model_request_error_rate
+    expr: COUNT(1) FILTER (WHERE measurement_source = 'gateway' AND is_model_request AND is_error) / NULLIF(MEASURE(model_request_count), 0)
+    comment: Error rate on model requests only (rows with a destination model); use beside per-model breakdowns.
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 2
+  - name: latency_p50_ms
+    expr: PERCENTILE(latency_ms, 0.5) FILTER (WHERE measurement_source = 'gateway')
+    comment: KPI-GATEWAY-LATENCY. Median end-to-end gateway latency in milliseconds (system.ai_gateway.usage latency_ms).
+    synonyms: [median latency]
+  - name: latency_p99_ms
+    expr: PERCENTILE(latency_ms, 0.99) FILTER (WHERE measurement_source = 'gateway')
+    comment: KPI-GATEWAY-LATENCY. 99th percentile gateway latency in milliseconds; long-context and agent calls dominate the tail.
+    synonyms: [tail latency]
+  - name: ttfb_p50_ms
+    expr: PERCENTILE(ttfb_ms, 0.5) FILTER (WHERE measurement_source = 'gateway')
+    comment: Median time to first byte in milliseconds (streaming responsiveness).
+  - name: eval_accuracy
+    expr: AVG(accuracy) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: KPI-MODEL-ACCURACY. MLflow benchmark accuracy (0-1). Exact at eval_tier x benchmark grain; across benchmarks it is an unweighted mean. NULL for the classifier, which is scored on routing_accuracy.
+    synonyms: [accuracy, quality score]
+    format:
+      type: percentage
+      decimal_places:
+        type: max
+        places: 1
+  - name: eval_latency_p50_s
+    expr: AVG(eval_latency_p50_s) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: Benchmark p50 latency in seconds per eval call. Exact only at eval_tier x benchmark grain (averaging percentiles across benchmarks is indicative only).
+  - name: eval_latency_p99_s
+    expr: AVG(eval_latency_p99_s) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: Benchmark p99 latency in seconds. Exact only at eval_tier x benchmark grain. Classifier ticket p99 includes one 60s cold-start timeout.
+  - name: eval_tokens_per_task
+    expr: AVG(tokens_per_task) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: Mean input + output tokens per benchmark task.
+  - name: eval_cost_per_task_usd
+    expr: AVG(cost_per_task_usd) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: KPI-COST-PER-TASK. List-price USD per benchmark task, frontier tier only (W30 databricks-gpt-5 rate 0.002872 USD/1K tokens from tokenomics_showback_v). NULL = UNPRICED tier (open, telco, classifier).
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: max
+        places: 5
+  - name: eval_cost_per_successful_outcome_usd
+    expr: SUM(cost_per_task_usd) FILTER (WHERE measurement_source = 'mlflow_eval') / NULLIF(SUM(accuracy) FILTER (WHERE measurement_source = 'mlflow_eval' AND cost_per_task_usd IS NOT NULL), 0)
+    comment: KPI-COST-PER-SUCCESSFUL-OUTCOME. Expected list-price USD per correct answer = cost per task / accuracy, priced tiers only (frontier). A 50% accuracy doubles the cost per good outcome.
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: max
+        places: 5
+  - name: classifier_routing_accuracy
+    expr: AVG(routing_accuracy) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: Share of benchmark prompts the lakelink-classifier routed to the expected tier (S1-GATEWAY-ROUTES map). Exact at benchmark grain; overall 0.643 is the run-level figure over 28 prompts.
+    format:
+      type: percentage
+      decimal_places:
+        type: max
+        places: 1
+  - name: eval_benchmark_count
+    expr: COUNT(1) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: Number of eval tier x benchmark result rows.
