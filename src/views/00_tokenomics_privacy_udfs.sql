@@ -32,3 +32,21 @@ RETURNS MAP<STRING, STRING>
 COMMENT 'Lakelink Mobile privacy rule PR-3 (S1-PRIVACY-RULES). Keeps only allowlisted request_tags keys (lakelink_team, lakelink_app, lakelink_use_case, demo) whose values are set by Lakelink Mobile callers; drops everything else (org, source, team, app, user_id, benchmark ids) because those values carry internal team, tool or person names.'
 RETURN
 map_filter(request_tags, (k, v) -> k IN ('lakelink_team', 'lakelink_app', 'lakelink_use_case', 'demo'));
+
+-- PR-8 agentic asset names. Added 2026-12-11 by @data-engineer (DP-DE-ALIAS-ASSET-UDF-20261211). Same salt placeholder as PR-1.
+-- Reuse check: tokenomics_alias_endpoint (PR-2) covers gateway endpoints only and its output (Partner workload - <model>) is not unique per asset, so a new function was needed.
+-- Callers: pass through assets tagged telco_project=tokenomics_governance_hub in the view (the function cannot read tags); never pass free-text descriptions.
+CREATE OR REPLACE FUNCTION ${catalog}.${schema}.tokenomics_alias_asset(asset_name STRING, asset_type STRING)
+RETURNS STRING
+COMMENT 'Lakelink Mobile privacy rule PR-8 (DP-DE-ALIAS-ASSET-UDF-20261211, X3-DP-CATALOG-STANDARDS). Allowlist aliasing of agentic asset names (apps, Genie spaces, supervisor agents, Agent Bricks tiles, agent services, custom MCP services and MCP tools). A leading REST resource prefix (mcp-services/, model-services/, agent-services/) is stripped first. Pass through: system.ai.* services, cdm_tmforum.tokenomics.* objects and names starting lakelink. Every other name becomes Partner <asset_type> <8-char salted hash> (stable, same salt approach as PR-1 tokenomics_mask_requester). Assets tagged telco_project=tokenomics_governance_hub but not matching the name rules are passed through by the calling view, which reads the tag. Never pass free-text descriptions to this function. [telco_project=tokenomics_governance_hub]'
+RETURN
+CASE
+  WHEN asset_name IS NULL THEN NULL
+  WHEN regexp_replace(asset_name, '^(mcp|model|agent)-services/', '') LIKE 'system.ai.%'
+    OR regexp_replace(asset_name, '^(mcp|model|agent)-services/', '') LIKE '${catalog}.${schema}.%'
+    OR lower(regexp_replace(asset_name, '^(mcp|model|agent)-services/', '')) LIKE 'lakelink%'
+    THEN regexp_replace(asset_name, '^(mcp|model|agent)-services/', '')
+  ELSE concat('Partner ', coalesce(nullif(lower(trim(asset_type)), ''), 'asset'), ' ',
+              substr(sha2(concat('${requester_hash_salt}:asset:', coalesce(lower(trim(asset_type)), ''), ':',
+                                 lower(regexp_replace(asset_name, '^(mcp|model|agent)-services/', ''))), 256), 1, 8))
+END;
