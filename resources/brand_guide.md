@@ -177,6 +177,7 @@ Added 2026-12-06. Binding for @data-analyst (S2-DASHBOARD, S4-LANDING, Genie), @
 
 * W30 = [2026-11-04 00:00, 2026-12-04 00:00) UTC. The end date shown is Dec 3 because the window is closed at midnight Dec 4.
 * Keep the string on one line: in apps use `white-space: nowrap` on the window span; in Lakeview/slides never break it across lines.
+* Narrow-width exception (amended 2026-12-11, S3-DESIGN-APP): below 480px viewport width the app may let the window span wrap (`white-space: normal`) so WCAG 1.4.10 reflow passes at 320px. Booth sizes (1080p and up) keep nowrap.
 * If D-BOOTH-WINDOW moves, @pm changes the string in the decision and every surface updates in the same change. Do not hard-code it in more than one place per surface (app: one `WINDOW_LABEL` constant; dashboard: one text widget + descriptions).
 
 **Which numbers carry it**

@@ -10,6 +10,7 @@ telco_project = tokenomics_governance_hub
 import json
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
@@ -115,6 +116,11 @@ def _chat(service: str, prompt: str, mode: str, system: str | None = None):
     return r, latency_ms
 
 
+def _as_of_utc() -> str:
+    """Server-side response time for LIVE figures (DES-APP-LIVE-ASOF-20261212). The client never invents it."""
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
@@ -164,6 +170,7 @@ def route(req: RouteRequest):
         "latency_ms": latency_ms + classify_ms, "classify_ms": classify_ms,
         "cost_usd": cost, "rate_usd_per_1m": t["usd_per_1m"], "rate_note": t["rate_note"],
         "response": (data.get("choices") or [{}])[0].get("message", {}).get("content", ""),
+        "as_of_utc": _as_of_utc(),
     }
 
 
@@ -180,7 +187,8 @@ def guardrails(req: GuardRequest):
     r, latency_ms = _chat(GUARDED_ROUTE, prompt, f"guardrails-{req.scenario}")
     if r.status_code == 400 and "blocked by" in r.text.lower():
         return {"scenario": req.scenario, "prompt": prompt, "service": GUARDED_ROUTE, "outcome": "blocked",
-                "policy": None, "reason": r.text[:300], "response": "", "latency_ms": latency_ms}
+                "policy": None, "reason": r.text[:300], "response": "", "latency_ms": latency_ms,
+                "as_of_utc": _as_of_utc()}
     if r.status_code != 200:
         return JSONResponse(status_code=502, content={
             "error": f"{GUARDED_ROUTE} returned HTTP {r.status_code}", "endpoint": GUARDED_ROUTE,
@@ -200,7 +208,8 @@ def guardrails(req: GuardRequest):
         reason = reason or "Email and phone replaced with placeholders by the transform policy on this service."
     return {"scenario": req.scenario, "prompt": prompt, "service": GUARDED_ROUTE, "outcome": outcome,
             "policy": policy, "reason": reason,
-            "response": content, "latency_ms": latency_ms, "served_model": data.get("model", "")}
+            "response": content, "latency_ms": latency_ms, "served_model": data.get("model", ""),
+            "as_of_utc": _as_of_utc()}
 
 
 if __name__ == "__main__":

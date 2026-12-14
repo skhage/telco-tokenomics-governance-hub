@@ -183,6 +183,7 @@ GROUP BY endpoint_name;
 --   balance = retired - 2 * created, scope notebook + app only (QA-LEDGER-VIEW-SCOPE).
 --   2026-12-08: created 1 (app lakelink-mobile-ai-hub), retired 0, balance -2. Clears when S3-CEO-APP-RETIRE
 --   (human-gated) removes lakelink-ra-review and agent-revenue-assurance-demo and logs 2 'removed' rows.
+--   2026-12-13 (@qa, CFO-Q-20261208-3 run): created 1, retired 2 (ledger ids 7, 8), balance 0. PASS.
 --   Also check: every notebook/app in the project folder and in /api/2.0/apps owned by the project has a 'created' row.
 
 -- =====================================================================
@@ -252,3 +253,55 @@ WHERE table_schema IN ('tokenomics', 'shared_inference', 'common')
 SELECT count(*) AS account_wide_w30_requests_never_show
 FROM system.ai_gateway.usage
 WHERE event_time >= TIMESTAMP'2026-11-04 00:00:00' AND event_time < TIMESTAMP'2026-12-04 00:00:00';
+
+-- =====================================================================
+-- T7 FROZEN W30 SNAPSHOT vs RAW (CFO-Q-20261208-3, added 2026-12-13 by @qa).
+-- The metric views read the frozen snapshots tokenomics_w30_usage_agg and
+-- tokenomics_w30_endpoint_cost_daily (D-MV-W30-ONLY). T6 checks the live views, not the snapshots.
+-- Billing rows can arrive late or be corrected after the snapshot, so T7 re-checks the snapshots
+-- against raw system tables on every QA sweep. Tolerance: counts and tokens exact; USD abs diff <= 0.01.
+-- MISMATCH PROTOCOL: (1) @qa sets the dependent exit task to blocked and files a re-snapshot task to
+--   @data-engineer (owner of the snapshot tables) plus a @pm decision task, because a re-snapshot needs a
+--   new @pm W30 decision (table comments: 'Re-snapshot only on a new @pm W30 decision').
+--   (2) After the re-snapshot, every booth tile, Genie answer and app figure is re-measured under
+--   D-BOOTH-WINDOW and D-SCALE-CLAIMS, and @qa re-runs T3, T6 and T7 before the exit task can pass.
+-- =====================================================================
+
+-- T7a usage snapshot vs raw system.ai_gateway.usage. EXPECT every d_* = 0
+-- 2026-12-13 result: req 609,922; tokens 8,770,949,605; all d_* = 0. PASS.
+WITH raw AS (
+  SELECT count(*) AS req, sum(total_tokens) AS tok, sum(input_tokens) AS i, sum(output_tokens) AS o,
+         sum(token_details.cache_read_input_tokens) AS cr, count_if(status_code >= 400) AS err
+  FROM system.ai_gateway.usage
+  WHERE workspace_id = '7474656585748611'
+    AND event_time >= TIMESTAMP'2026-11-04 00:00:00' AND event_time < TIMESTAMP'2026-12-04 00:00:00'),
+s AS (
+  SELECT sum(request_count) AS req, sum(total_tokens) AS tok, sum(input_tokens) AS i, sum(output_tokens) AS o,
+         sum(cache_read_input_tokens) AS cr, sum(CASE WHEN is_error THEN request_count ELSE 0 END) AS err
+  FROM cdm_tmforum.tokenomics.tokenomics_w30_usage_agg)
+SELECT raw.req AS raw_req, s.req - raw.req AS d_req, s.tok - raw.tok AS d_tokens, s.i - raw.i AS d_in,
+       s.o - raw.o AS d_out, s.cr - raw.cr AS d_cache_read, s.err - raw.err AS d_errors
+FROM raw, s;
+
+-- T7b billing snapshot vs raw system.billing.usage x list_prices, by serving_type x usage_type.
+-- EXPECT abs(d_usd) <= 0.01 and d_qty = 0 on every row, and no row only on one side.
+-- 2026-12-13 result: FM TOKEN 3174.40, MODEL 2582.91, FM COMPUTE_TIME 1941.03, GPU_MODEL 1024.87,
+-- FEATURE 6.11, NETWORK_BYTE 4.81; total 8734.12; every d_usd = 0.000000, every d_qty = 0. PASS.
+WITH s AS (
+  SELECT coalesce(serving_type, 'AI_GATEWAY NETWORK_BYTE') AS st, coalesce(usage_type, '-') AS ut,
+         sum(list_cost_usd) AS usd, sum(usage_quantity) AS qty
+  FROM cdm_tmforum.tokenomics.tokenomics_w30_endpoint_cost_daily GROUP BY 1, 2),
+r AS (
+  SELECT coalesce(u.product_features.serving_type, 'AI_GATEWAY NETWORK_BYTE') AS st, coalesce(u.usage_type, '-') AS ut,
+         sum(u.usage_quantity * p.pricing.effective_list.default) AS usd, sum(u.usage_quantity) AS qty
+  FROM system.billing.usage u
+  JOIN system.billing.list_prices p
+    ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit
+   AND u.usage_end_time >= p.price_start_time AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)
+  WHERE u.workspace_id = '7474656585748611' AND u.billing_origin_product IN ('MODEL_SERVING', 'AI_GATEWAY')
+    AND u.usage_date >= DATE'2026-11-04' AND u.usage_date < DATE'2026-12-04' GROUP BY 1, 2)
+SELECT coalesce(s.st, r.st) AS serving_type, coalesce(s.ut, r.ut) AS usage_type,
+       round(r.usd, 2) AS raw_usd, round(s.usd, 2) AS snap_usd, round(s.usd - r.usd, 6) AS d_usd, s.qty - r.qty AS d_qty,
+       CASE WHEN s.st IS NULL OR r.st IS NULL OR abs(s.usd - r.usd) > 0.01 OR s.qty <> r.qty THEN 'FAIL' ELSE 'PASS' END AS result
+FROM s FULL OUTER JOIN r ON s.st = r.st AND s.ut = r.ut
+ORDER BY raw_usd DESC;

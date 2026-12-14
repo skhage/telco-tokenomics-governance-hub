@@ -135,21 +135,35 @@ const ICON={database:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ell
   activity:'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>'};
 // Booth window (D-BOOTH-WINDOW, brand_guide.md 6.6). The only place the W30 string is hard-coded in this app.
 const WINDOW_LABEL='W30: Nov 4 - Dec 3, 2026 (UTC)';
-document.getElementById('window-chip').textContent='Data window '+WINDOW_LABEL;
+// DES-APP-LIVE-ASOF-20261212 #2: the chip names both claim kinds shown on this screen.
+document.getElementById('window-chip').textContent='MEASURED: W30 Nov 4 - Dec 3, 2026 (UTC) | LIVE: this request';
+// DES-APP-LIVE-ASOF-20261212 #1: as-of line for LIVE figures, from the server's as_of_utc only (never the client clock).
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function asOfLabel(iso){
+  const t=iso?new Date(iso):null;
+  if(!t||isNaN(t))return 'As of: time not reported by server';
+  const p=n=>String(n).padStart(2,'0');
+  return `As of ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}:${p(t.getUTCSeconds())} UTC, ${MON[t.getUTCMonth()]} ${t.getUTCDate()}, ${t.getUTCFullYear()}`;
+}
+// DES-APP-LIVE-ASOF-20261212 #3: live cost in cents, 3 significant figures (full USD value goes in the title attribute).
+const centsLabel=usd=>(usd*100).toLocaleString('en-US',{maximumSignificantDigits:3})+' cents';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let uid=0;
 // ClaimBadge (brand_guide.md 6.4/6.6): method is required, so no figure renders unlabeled.
 // kind: 'measured' (aggregate, always shows WINDOW_LABEL on its own line) | 'live' (this call, never W30) | 'illustrative'.
-function ClaimBadge(kind,value,method){
+// opts: {asOf: server as_of_utc ISO (live), title: full-precision value for the title attribute}.
+function ClaimBadge(kind,value,method,opts={}){
   if(!method) throw new Error('ClaimBadge needs a method');
   if(!['measured','live','illustrative'].includes(kind)) throw new Error('ClaimBadge kind');
-  const id='m'+(++uid), wid=id+'w', ill=kind==='illustrative', agg=kind==='measured';
+  const id='m'+(++uid), wid=id+'w', ill=kind==='illustrative', agg=kind==='measured', live=kind==='live';
   const word={measured:'Measured',live:'Live',illustrative:'Illustrative'}[kind];
   const icon={measured:ICON.database,live:ICON.activity,illustrative:''}[kind];
+  const sub=agg?WINDOW_LABEL:(live?asOfLabel(opts.asOf):null);
+  const title=opts.title?` title="${esc(opts.title)}"`:'';
   return `<span class="badge ${kind}">${icon}${word}</span>`+
-   `<div class="v" aria-describedby="${agg?id+' '+wid:id}" style="${ill?'color:#4A5D68':''}">${ill?'~':''}${esc(value)}</div>`+
+   `<div class="v"${title} aria-describedby="${sub?id+' '+wid:id}" style="${ill?'color:#4A5D68':''}">${ill?'~':''}${esc(value)}</div>`+
    `<div class="method" id="${id}">${esc(method)}</div>`+
-   (agg?`<div class="window" id="${wid}">${WINDOW_LABEL}</div>`:'');
+   (sub?`<div class="window" id="${wid}">${esc(sub)}</div>`:'');
 }
 let mode='default';
 document.querySelectorAll('.seg button').forEach(b=>{
@@ -234,16 +248,17 @@ async function sendGuard(){
     out.innerHTML=`${outcomeHtml}
      <div class="metric"><div class="k">Policy</div><div class="v" style="font-size:24px">${esc(d.policy||'None triggered')}</div>
       ${d.reason?`<div class="method">${esc(d.reason)}</div>`:''}</div>
-     <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s','Live: this request, Unity Gateway response')}</div>
+     <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s','Live: this request, Unity Gateway response',{asOf:d.as_of_utc})}</div>
      <div class="metric"><div class="k">Response</div><div class="response">${esc(d.response||'(no model call: blocked before the model ran)')}</div></div>`;
   }catch(err){out.innerHTML=guardErr(`Error: could not reach model service ${GUARD_SERVICE}.`);}
   finally{endBusy('gresult');}
 }
 function render(d){
   const src='Live: this request, Unity Gateway response';
-  const cost=d.cost_usd==null?null:'$'+d.cost_usd.toFixed(6);
+  const L={asOf:d.as_of_utc};
+  const cost=d.cost_usd==null?null:centsLabel(d.cost_usd);
   // Cost of this call is Live; the per-token rate it uses is an aggregate MEASURED figure, so it carries the window.
-  const costHtml=cost?ClaimBadge('live',cost,'Live: this request tokens x the measured list rate below')
+  const costHtml=cost?ClaimBadge('live',cost,'Live: this request tokens x the measured list rate below',{asOf:d.as_of_utc,title:'$'+d.cost_usd+' USD'})
      :`<div class="v">Not shown</div><div class="method">No measured rate for this model</div>`;
   const rateHtml=d.rate_usd_per_1m==null?`<div class="v">Not measured</div><div class="method">${esc(d.rate_note)}</div><div class="window">${WINDOW_LABEL}</div>`
      :ClaimBadge('measured','$'+d.rate_usd_per_1m.toFixed(2)+' / 1M tokens',d.rate_note);
@@ -254,9 +269,9 @@ function render(d){
    <div class="row">
     <div class="metric"><div class="k">Cost (list)</div>${costHtml}</div>
      <div class="metric"><div class="k">List rate used</div>${rateHtml}</div>
-    <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s',src+(d.classify_ms?`, incl. classifier ${d.classify_ms} ms`:''))}</div>
-     <div class="metric"><div class="k">Input tokens</div>${ClaimBadge('live',d.input_tokens.toLocaleString(),src)}</div>
-     <div class="metric"><div class="k">Output tokens</div>${ClaimBadge('live',d.output_tokens.toLocaleString(),src)}</div>
+    <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s',src+(d.classify_ms?`, incl. classifier ${d.classify_ms} ms`:''),L)}</div>
+      <div class="metric"><div class="k">Input tokens</div>${ClaimBadge('live',d.input_tokens.toLocaleString(),src,L)}</div>
+      <div class="metric"><div class="k">Output tokens</div>${ClaimBadge('live',d.output_tokens.toLocaleString(),src,L)}</div>
    </div>
    <div class="metric"><div class="k">Response</div><div class="response">${esc(d.response||'(empty response)')}</div></div>`;
 }
