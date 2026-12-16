@@ -20,6 +20,51 @@
       "asset_name": "cdm_tmforum.tokenomics.tokenomics_spend_metrics"
     },
     {
+      "name": "spend_breakdown",
+      "displayName": "Total AI serving spend breakdown W30 (tokenomics_spend_metrics)",
+      "queryLines": [
+        "SELECT CASE serving_type WHEN 'FOUNDATION_MODEL' THEN 1 WHEN 'MODEL' THEN 2 WHEN 'GPU_MODEL' THEN 3 WHEN 'FEATURE' THEN 4 ELSE 5 END AS line_order,\n",
+        "       CASE serving_type WHEN 'FOUNDATION_MODEL' THEN 'Foundation Model (pay-per-token)' WHEN 'MODEL' THEN 'Custom model serving' WHEN 'GPU_MODEL' THEN 'GPU model serving' WHEN 'FEATURE' THEN 'Feature serving' ELSE 'AI Gateway (network bytes)' END AS spend_line,\n",
+        "       MEASURE(all_serving_spend_usd) AS spend_usd\n",
+        "FROM cdm_tmforum.tokenomics.tokenomics_spend_metrics\n",
+        "WHERE in_booth_window_w30 AND record_type = 'billing'\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "waste_labeled",
+      "displayName": "Waste by type W30, display labels (tokenomics_routing_metrics)",
+      "queryLines": [
+        "SELECT CASE waste_category WHEN 'oversized_context' THEN 'Oversized context' WHEN 'low_cache_reuse' THEN 'Low cache reuse' WHEN 'frontier_short_answer' THEN 'Frontier on short answers' WHEN 'frontier_other' THEN 'Frontier other' WHEN 'error_retry' THEN 'Error retry' ELSE 'Other' END AS waste_label,\n",
+        "       MEASURE(total_tokens) AS tokens, MEASURE(request_count) AS requests\n",
+        "FROM cdm_tmforum.tokenomics.tokenomics_routing_metrics\n",
+        "WHERE in_booth_window_w30 AND coalesce(waste_category, '') <> 'no_waste_signal'\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "tier_labeled",
+      "displayName": "Model requests by tier W30, display labels (tokenomics_spend_metrics)",
+      "queryLines": [
+        "SELECT CASE model_tier WHEN 'frontier' THEN 'Frontier' WHEN 'open_weight' THEN 'Open weight' WHEN 'telco' THEN 'Telco' WHEN 'conventional_ml' THEN 'ML' WHEN 'other_proprietary' THEN 'Other proprietary' ELSE 'Other' END AS tier_label,\n",
+        "       MEASURE(model_request_count) AS requests\n",
+        "FROM cdm_tmforum.tokenomics.tokenomics_spend_metrics\n",
+        "WHERE in_booth_window_w30 AND is_model_request\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "top_models_labeled",
+      "displayName": "Top 5 models by tokens + Other W30, display names (tokenomics_spend_metrics)",
+      "queryLines": [
+        "WITH m AS (SELECT model_name, MEASURE(total_tokens) AS tokens FROM cdm_tmforum.tokenomics.tokenomics_spend_metrics WHERE in_booth_window_w30 AND is_model_request GROUP BY ALL),\n",
+        "n AS (SELECT regexp_replace(initcap(replace(replace(regexp_replace(regexp_replace(lower(coalesce(model_name, 'unknown model')), '^meta ', ''), '(?<=[0-9])-(?=[0-9])', '.'), '-', ' '), '_', ' ')), '(?<=[0-9])b(?= |$)', 'B') AS model_label, tokens FROM m),\n",
+        "r AS (SELECT model_label, SUM(tokens) AS tokens, ROW_NUMBER() OVER (ORDER BY SUM(tokens) DESC) AS rn FROM n GROUP BY model_label)\n",
+        "SELECT CASE WHEN rn <= 5 THEN model_label ELSE 'Other' END AS model_label, MIN(rn) AS model_rank, SUM(tokens) AS tokens\n",
+        "FROM r GROUP BY 1"
+      ]
+    },
+    {
       "name": "routing",
       "displayName": "Waste and routing (tokenomics_routing_metrics)",
       "asset_name": "cdm_tmforum.tokenomics.tokenomics_routing_metrics"
@@ -28,7 +73,9 @@
       "name": "gov_outcomes",
       "displayName": "Governance request outcomes W30",
       "queryLines": [
-        "SELECT event_date, service_label, governance_outcome, requests, total_tokens\n",
+        "SELECT event_date, service_label, governance_outcome,\n",
+        "       CASE governance_outcome WHEN 'ALLOWED' THEN 'Allowed' WHEN 'RATE_LIMITED' THEN 'Rate limited' WHEN 'SERVER_ERROR' THEN 'Server error' WHEN 'CLIENT_ERROR' THEN 'Client error' WHEN 'PERMISSION_DENIED' THEN 'Permission denied' ELSE 'Other' END AS outcome_label,\n",
+        "       requests, total_tokens\n",
         "FROM cdm_tmforum.tokenomics.tokenomics_gov_request_outcomes_v\n",
         "WHERE event_date >= DATE'2026-11-04' AND event_date < DATE'2026-12-04'"
       ]
@@ -54,7 +101,7 @@
   "pages": [
     {
       "name": "command_center",
-      "displayName": "Command Center",
+      "displayName": "Waste found",
       "layout": [
         {
           "widget": {
@@ -62,7 +109,8 @@
             "multilineTextboxSpec": {
               "lines": [
                 "# Lakelink Mobile AI FinOps Command Center\n",
-                "### All MEASURED figures: W30: Nov 4 - Dec 3, 2026 (UTC), this workspace"
+                "### All MEASURED figures: W30: Nov 4 - Dec 3, 2026 (UTC), this workspace\n",
+                "Concentration disclosure (W30): one masked requester = 91.7% of tokens, top 5 = 99.3%. Tiles group by model, tier and waste type, not by person or team."
               ]
             }
           },
@@ -78,8 +126,7 @@
             "name": "hdr_waste",
             "multilineTextboxSpec": {
               "lines": [
-                "## Waste found\n",
-                "Concentration disclosure (W30): one masked requester = 91.7% of tokens, top 5 = 99.3%. Tiles group by model, tier and waste type, not by person or team."
+                "## Waste found: 88.4% of tokens sit in oversized context"
               ]
             }
           },
@@ -88,63 +135,6 @@
             "y": 2,
             "width": 12,
             "height": 1
-          }
-        },
-        {
-          "widget": {
-            "name": "kpi_frontier_req",
-            "queries": [
-              {
-                "name": "main",
-                "query": {
-                  "datasetName": "spend",
-                  "fields": [
-                    {
-                      "name": "v",
-                      "expression": "MEASURE(`frontier_share_model_requests`)"
-                    }
-                  ],
-                  "filters": [
-                    {
-                      "expression": "`in_booth_window_w30` IN (true)"
-                    }
-                  ],
-                  "disaggregated": false
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "frame": {
-                "title": "Frontier share of model requests",
-                "showTitle": true,
-                "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC). Model requests, excl. MCP tool calls",
-                "showDescription": true
-              },
-              "encodings": {
-                "value": {
-                  "fieldName": "v",
-                  "displayName": "Frontier request share",
-                  "format": {
-                    "type": "number-percent",
-                    "decimalPlaces": {
-                      "type": "exact",
-                      "places": 2
-                    }
-                  }
-                }
-              },
-              "data": {
-                "queryName": "main"
-              }
-            }
-          },
-          "position": {
-            "x": 0,
-            "y": 3,
-            "width": 3,
-            "height": 4
           }
         },
         {
@@ -174,7 +164,7 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "Frontier share of tokens",
+                "title": "Frontier: 10.6% of requests, 72.5% of tokens",
                 "showTitle": true,
                 "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
@@ -198,9 +188,9 @@
             }
           },
           "position": {
-            "x": 3,
+            "x": 0,
             "y": 3,
-            "width": 3,
+            "width": 4,
             "height": 4
           }
         },
@@ -231,7 +221,7 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "Tokens in oversized context",
+                "title": "Oversized context: 88.4% of tokens",
                 "showTitle": true,
                 "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC). Requests over 100K tokens",
                 "showDescription": true
@@ -255,9 +245,9 @@
             }
           },
           "position": {
-            "x": 6,
+            "x": 4,
             "y": 3,
-            "width": 3,
+            "width": 4,
             "height": 4
           }
         },
@@ -288,7 +278,7 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "Measured routing savings",
+                "title": "Savings: $0.00 until quality evidence",
                 "showTitle": true,
                 "description": "MEASURED: system.billing list price, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC). Quality-gated until MLflow evidence",
                 "showDescription": true
@@ -314,9 +304,9 @@
             }
           },
           "position": {
-            "x": 9,
+            "x": 8,
             "y": 3,
-            "width": 3,
+            "width": 4,
             "height": 4
           }
         },
@@ -327,20 +317,15 @@
               {
                 "name": "main",
                 "query": {
-                  "datasetName": "routing",
+                  "datasetName": "waste_labeled",
                   "fields": [
                     {
-                      "name": "waste_category",
-                      "expression": "`waste_category`"
+                      "name": "waste_label",
+                      "expression": "`waste_label`"
                     },
                     {
                       "name": "tokens",
-                      "expression": "MEASURE(`total_tokens`)"
-                    }
-                  ],
-                  "filters": [
-                    {
-                      "expression": "`in_booth_window_w30` IN (true)"
+                      "expression": "SUM(`tokens`)"
                     }
                   ],
                   "disaggregated": false
@@ -351,15 +336,18 @@
               "version": 3,
               "widgetType": "bar",
               "frame": {
-                "title": "Tokens by waste type",
+                "title": "Oversized context dwarfs other waste",
                 "showTitle": true,
-                "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "description": "No waste signal (5.7% of tokens) not shown. MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {
                 "y": {
-                  "fieldName": "waste_category",
+                  "fieldName": "waste_label",
                   "displayName": "Waste type",
+                  "axis": {
+                    "hideTitle": true
+                  },
                   "scale": {
                     "type": "categorical",
                     "sort": {
@@ -373,6 +361,11 @@
                 "x": {
                   "fieldName": "tokens",
                   "displayName": "Tokens",
+                  "axis": {
+                    "hideTitle": true,
+                    "hideLabels": true,
+                    "hideGrid": true
+                  },
                   "scale": {
                     "type": "quantitative"
                   },
@@ -385,14 +378,45 @@
                     }
                   }
                 },
+                "color": {
+                  "fieldName": "waste_label",
+                  "displayName": "Waste type",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Oversized context",
+                        "color": "#FF3621"
+                      },
+                      {
+                        "value": "Low cache reuse",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Frontier on short answers",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Frontier other",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Error retry",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Other",
+                        "color": "#6E8898"
+                      }
+                    ]
+                  }
+                },
                 "label": {
                   "show": true
                 }
-              },
-              "mark": {
-                "colors": [
-                  "#FF3621"
-                ]
               },
               "data": {
                 "queryName": "main"
@@ -413,20 +437,15 @@
               {
                 "name": "main",
                 "query": {
-                  "datasetName": "routing",
+                  "datasetName": "waste_labeled",
                   "fields": [
                     {
-                      "name": "waste_category",
-                      "expression": "`waste_category`"
+                      "name": "waste_label",
+                      "expression": "`waste_label`"
                     },
                     {
                       "name": "requests",
-                      "expression": "MEASURE(`request_count`)"
-                    }
-                  ],
-                  "filters": [
-                    {
-                      "expression": "`in_booth_window_w30` IN (true)"
+                      "expression": "SUM(`requests`)"
                     }
                   ],
                   "disaggregated": false
@@ -437,15 +456,18 @@
               "version": 3,
               "widgetType": "bar",
               "frame": {
-                "title": "Requests by waste type",
+                "title": "Low cache reuse flags the most requests",
                 "showTitle": true,
-                "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "description": "No waste signal (86.1% of requests) not shown. MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {
                 "y": {
-                  "fieldName": "waste_category",
+                  "fieldName": "waste_label",
                   "displayName": "Waste type",
+                  "axis": {
+                    "hideTitle": true
+                  },
                   "scale": {
                     "type": "categorical",
                     "sort": {
@@ -459,6 +481,11 @@
                 "x": {
                   "fieldName": "requests",
                   "displayName": "Requests",
+                  "axis": {
+                    "hideTitle": true,
+                    "hideLabels": true,
+                    "hideGrid": true
+                  },
                   "scale": {
                     "type": "quantitative"
                   },
@@ -471,14 +498,45 @@
                     }
                   }
                 },
+                "color": {
+                  "fieldName": "waste_label",
+                  "displayName": "Waste type",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Low cache reuse",
+                        "color": "#FF3621"
+                      },
+                      {
+                        "value": "Oversized context",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Frontier on short answers",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Frontier other",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Error retry",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Other",
+                        "color": "#6E8898"
+                      }
+                    ]
+                  }
+                },
                 "label": {
                   "show": true
                 }
-              },
-              "mark": {
-                "colors": [
-                  "#1B3139"
-                ]
               },
               "data": {
                 "queryName": "main"
@@ -491,20 +549,45 @@
             "width": 6,
             "height": 6
           }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "empowerment",
+      "displayName": "Empowerment",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_empower",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Lakelink Mobile AI FinOps Command Center\n",
+                "### All MEASURED figures: W30: Nov 4 - Dec 3, 2026 (UTC), this workspace\n",
+                "531,666 model requests and 78,222 MCP tool calls in W30."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
         },
         {
           "widget": {
             "name": "hdr_empower",
             "multilineTextboxSpec": {
               "lines": [
-                "## Empowerment\n",
-                "Many models through one governed gateway."
+                "## Empowerment: 39 models through one governed gateway"
               ]
             }
           },
           "position": {
             "x": 0,
-            "y": 13,
+            "y": 2,
             "width": 12,
             "height": 1
           }
@@ -536,7 +619,7 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "Model requests",
+                "title": "Gateway served 531,666 model requests",
                 "showTitle": true,
                 "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
@@ -562,8 +645,8 @@
           },
           "position": {
             "x": 0,
-            "y": 14,
-            "width": 3,
+            "y": 3,
+            "width": 4,
             "height": 4
           }
         },
@@ -594,7 +677,7 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "MCP tool calls",
+                "title": "Agents made 78,222 MCP tool calls",
                 "showTitle": true,
                 "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
@@ -619,68 +702,9 @@
             }
           },
           "position": {
-            "x": 3,
-            "y": 14,
-            "width": 3,
-            "height": 4
-          }
-        },
-        {
-          "widget": {
-            "name": "kpi_spend",
-            "queries": [
-              {
-                "name": "main",
-                "query": {
-                  "datasetName": "spend",
-                  "fields": [
-                    {
-                      "name": "v",
-                      "expression": "MEASURE(`total_ai_spend_usd`)"
-                    }
-                  ],
-                  "filters": [
-                    {
-                      "expression": "`in_booth_window_w30` IN (true)"
-                    }
-                  ],
-                  "disaggregated": false
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "frame": {
-                "title": "Foundation model spend",
-                "showTitle": true,
-                "description": "MEASURED: system.billing list price, FOUNDATION_MODEL, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
-                "showDescription": true
-              },
-              "encodings": {
-                "value": {
-                  "fieldName": "v",
-                  "displayName": "AI spend",
-                  "format": {
-                    "type": "number-currency",
-                    "currencyCode": "USD",
-                    "abbreviation": "none",
-                    "decimalPlaces": {
-                      "type": "exact",
-                      "places": 2
-                    }
-                  }
-                }
-              },
-              "data": {
-                "queryName": "main"
-              }
-            }
-          },
-          "position": {
-            "x": 6,
-            "y": 14,
-            "width": 3,
+            "x": 4,
+            "y": 3,
+            "width": 4,
             "height": 4
           }
         },
@@ -711,7 +735,7 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "Cost per inference",
+                "title": "Under 1 cent per model inference",
                 "showTitle": true,
                 "description": "MEASURED: system.billing list price / model requests, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
@@ -737,9 +761,9 @@
             }
           },
           "position": {
-            "x": 9,
-            "y": 14,
-            "width": 3,
+            "x": 8,
+            "y": 3,
+            "width": 4,
             "height": 4
           }
         },
@@ -750,23 +774,15 @@
               {
                 "name": "main",
                 "query": {
-                  "datasetName": "spend",
+                  "datasetName": "tier_labeled",
                   "fields": [
                     {
-                      "name": "model_tier",
-                      "expression": "`model_tier`"
+                      "name": "tier_label",
+                      "expression": "`tier_label`"
                     },
                     {
                       "name": "requests",
-                      "expression": "MEASURE(`model_request_count`)"
-                    }
-                  ],
-                  "filters": [
-                    {
-                      "expression": "`in_booth_window_w30` IN (true)"
-                    },
-                    {
-                      "expression": "`is_model_request` IN (true)"
+                      "expression": "SUM(`requests`)"
                     }
                   ],
                   "disaggregated": false
@@ -777,28 +793,41 @@
               "version": 3,
               "widgetType": "bar",
               "frame": {
-                "title": "Model requests by tier",
+                "title": "Open-weight models carry 84% of requests",
                 "showTitle": true,
                 "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {
                 "x": {
-                  "fieldName": "model_tier",
+                  "fieldName": "tier_label",
                   "displayName": "Tier",
+                  "axis": {
+                    "hideTitle": true
+                  },
                   "scale": {
                     "type": "categorical",
                     "sort": {
-                      "by": "measure-reversed",
-                      "measure": {
-                        "fieldName": "requests"
-                      }
+                      "by": "custom-order",
+                      "orderedValues": [
+                        "Frontier",
+                        "Open weight",
+                        "Telco",
+                        "ML",
+                        "Other proprietary",
+                        "Other"
+                      ]
                     }
                   }
                 },
                 "y": {
                   "fieldName": "requests",
                   "displayName": "Requests",
+                  "axis": {
+                    "hideTitle": true,
+                    "hideLabels": true,
+                    "hideGrid": true
+                  },
                   "scale": {
                     "type": "quantitative"
                   },
@@ -812,26 +841,29 @@
                   }
                 },
                 "color": {
-                  "fieldName": "model_tier",
+                  "fieldName": "tier_label",
                   "displayName": "Tier",
+                  "legend": {
+                    "hide": true
+                  },
                   "scale": {
                     "type": "categorical",
                     "mappings": [
                       {
-                        "value": "frontier",
+                        "value": "Frontier",
                         "color": "#FF3621"
                       },
                       {
-                        "value": "open_weight",
+                        "value": "Open weight",
                         "color": "#00704B"
                       },
                       {
-                        "value": "other_proprietary",
+                        "value": "Other proprietary",
                         "color": "#6E8898"
                       },
                       {
-                        "value": "embedding",
-                        "color": "#339966"
+                        "value": "Other",
+                        "color": "#6E8898"
                       }
                     ]
                   }
@@ -847,9 +879,9 @@
           },
           "position": {
             "x": 0,
-            "y": 18,
+            "y": 7,
             "width": 6,
-            "height": 6
+            "height": 7
           }
         },
         {
@@ -859,23 +891,15 @@
               {
                 "name": "main",
                 "query": {
-                  "datasetName": "spend",
+                  "datasetName": "top_models_labeled",
                   "fields": [
                     {
-                      "name": "model_name",
-                      "expression": "`model_name`"
+                      "name": "model_label",
+                      "expression": "`model_label`"
                     },
                     {
                       "name": "tokens",
-                      "expression": "MEASURE(`total_tokens`)"
-                    }
-                  ],
-                  "filters": [
-                    {
-                      "expression": "`in_booth_window_w30` IN (true)"
-                    },
-                    {
-                      "expression": "`is_model_request` IN (true)"
+                      "expression": "SUM(`tokens`)"
                     }
                   ],
                   "disaggregated": false
@@ -886,32 +910,41 @@
               "version": 3,
               "widgetType": "bar",
               "frame": {
-                "title": "Top models by tokens",
+                "title": "Two models use 88% of tokens",
                 "showTitle": true,
-                "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "description": "Top 5 models + Other. MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {
                 "y": {
-                  "fieldName": "model_name",
+                  "fieldName": "model_label",
                   "displayName": "Model",
+                  "axis": {
+                    "hideTitle": true
+                  },
                   "scale": {
                     "type": "categorical",
-                    "categorySize": {
-                      "type": "number-of-categories",
-                      "number": 10
-                    },
                     "sort": {
-                      "by": "measure-reversed",
-                      "measure": {
-                        "fieldName": "tokens"
-                      }
+                      "by": "custom-order",
+                      "orderedValues": [
+                        "Claude Opus 5.5",
+                        "Claude Haiku 5.5",
+                        "Llama 3.3 70B Instruct",
+                        "Claude Sonnet 5.5",
+                        "Claude Sonnet 4.5",
+                        "Other"
+                      ]
                     }
                   }
                 },
                 "x": {
                   "fieldName": "tokens",
                   "displayName": "Tokens",
+                  "axis": {
+                    "hideTitle": true,
+                    "hideLabels": true,
+                    "hideGrid": true
+                  },
                   "scale": {
                     "type": "quantitative"
                   },
@@ -923,6 +956,9 @@
                       "places": 1
                     }
                   }
+                },
+                "label": {
+                  "show": true
                 }
               },
               "mark": {
@@ -937,9 +973,35 @@
           },
           "position": {
             "x": 6,
-            "y": 18,
+            "y": 7,
             "width": 6,
-            "height": 6
+            "height": 7
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "governance",
+      "displayName": "Governance",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_gov",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Lakelink Mobile AI FinOps Command Center\n",
+                "### All MEASURED figures: W30: Nov 4 - Dec 3, 2026 (UTC), this workspace\n",
+                "Guardrails, rate limits and permissions on every call."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
           }
         },
         {
@@ -947,14 +1009,13 @@
             "name": "hdr_gov",
             "multilineTextboxSpec": {
               "lines": [
-                "## Governance\n",
-                "Guardrails, rate limits and permissions on every call."
+                "## Governance: 7,982 requests rate-limited in W30"
               ]
             }
           },
           "position": {
             "x": 0,
-            "y": 24,
+            "y": 2,
             "width": 12,
             "height": 1
           }
@@ -969,8 +1030,8 @@
                   "datasetName": "gov_outcomes",
                   "fields": [
                     {
-                      "name": "governance_outcome",
-                      "expression": "`governance_outcome`"
+                      "name": "outcome_label",
+                      "expression": "`outcome_label`"
                     },
                     {
                       "name": "requests",
@@ -990,15 +1051,18 @@
               "version": 3,
               "widgetType": "bar",
               "frame": {
-                "title": "Requests stopped by gateway",
+                "title": "7,982 requests rate-limited",
                 "showTitle": true,
                 "description": "MEASURED: system.ai_gateway.usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {
                 "y": {
-                  "fieldName": "governance_outcome",
+                  "fieldName": "outcome_label",
                   "displayName": "Outcome",
+                  "axis": {
+                    "hideTitle": true
+                  },
                   "scale": {
                     "type": "categorical",
                     "sort": {
@@ -1012,18 +1076,58 @@
                 "x": {
                   "fieldName": "requests",
                   "displayName": "Requests",
+                  "axis": {
+                    "hideTitle": true,
+                    "hideLabels": true,
+                    "hideGrid": true
+                  },
                   "scale": {
                     "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "outcome_label",
+                  "displayName": "Outcome",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Rate limited",
+                        "color": "#FF3621"
+                      },
+                      {
+                        "value": "Server error",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Client error",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Permission denied",
+                        "color": "#6E8898"
+                      },
+                      {
+                        "value": "Other",
+                        "color": "#6E8898"
+                      }
+                    ]
                   }
                 },
                 "label": {
                   "show": true
                 }
-              },
-              "mark": {
-                "colors": [
-                  "#1B3139"
-                ]
               },
               "data": {
                 "queryName": "main"
@@ -1032,9 +1136,9 @@
           },
           "position": {
             "x": 0,
-            "y": 25,
+            "y": 3,
             "width": 6,
-            "height": 6
+            "height": 8
           }
         },
         {
@@ -1071,7 +1175,7 @@
               "version": 2,
               "widgetType": "table",
               "frame": {
-                "title": "Who can call model services",
+                "title": "telco-sellers still hold EXECUTE",
                 "showTitle": true,
                 "description": "MEASURED: Unity Catalog grants, current grants, this workspace",
                 "showDescription": true
@@ -1103,9 +1207,50 @@
           },
           "position": {
             "x": 6,
-            "y": 25,
+            "y": 3,
             "width": 6,
-            "height": 6
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "live",
+      "displayName": "Live",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_live",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Lakelink Mobile AI FinOps Command Center\n",
+                "### LIVE: last 5 minutes, this workspace. Not part of W30 (live tile excluded from W30 figures)"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "live_note",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Live: traffic appears within about 1 hour of a call"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 1
           }
         },
         {
@@ -1182,9 +1327,9 @@
           },
           "position": {
             "x": 0,
-            "y": 31,
+            "y": 3,
             "width": 12,
-            "height": 5
+            "height": 8
           }
         }
       ],
@@ -1195,6 +1340,151 @@
       "name": "showback",
       "displayName": "Showback",
       "layout": [
+        {
+          "widget": {
+            "name": "spend_breakdown_bar",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "spend_breakdown",
+                  "fields": [
+                    {
+                      "name": "spend_line",
+                      "expression": "`spend_line`"
+                    },
+                    {
+                      "name": "line_order",
+                      "expression": "MIN(`line_order`)"
+                    },
+                    {
+                      "name": "spend_usd",
+                      "expression": "SUM(`spend_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "title": "Total AI serving spend: 5 lines",
+                "showTitle": true,
+                "description": "MEASURED: system.billing list price, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC). Lines add to Total AI serving spend",
+                "showDescription": true
+              },
+              "encodings": {
+                "y": {
+                  "fieldName": "spend_line",
+                  "displayName": "Spend line",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "measure-reversed",
+                      "measure": {
+                        "fieldName": "spend_usd"
+                      }
+                    }
+                  }
+                },
+                "x": {
+                  "fieldName": "spend_usd",
+                  "displayName": "Spend",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                },
+                "label": {
+                  "show": true
+                }
+              },
+              "mark": {
+                "colors": [
+                  "#1B3139"
+                ]
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 12,
+            "width": 8,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_spend",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "spend",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "MEASURE(`all_serving_spend_usd`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`in_booth_window_w30` IN (true)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Total AI serving spend",
+                "showTitle": true,
+                "description": "MEASURED: system.billing list price, all serving lines (breakdown beside), this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Total AI serving spend",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 4,
+            "height": 5
+          }
+        },
         {
           "widget": {
             "name": "showback_title",
@@ -1293,15 +1583,15 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "Foundation model spend",
+                "title": "Foundation Model spend (pay-per-token)",
                 "showTitle": true,
-                "description": "MEASURED: KPI-TOTAL-AI-SPEND, tokenomics_spend_metrics. Must equal Showback total. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "description": "MEASURED: total_ai_spend_usd, tokenomics_spend_metrics. 1 of 5 lines in Total AI serving spend ($8,734.12). Must equal Showback total. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {
                 "value": {
                   "fieldName": "v",
-                  "displayName": "AI spend",
+                  "displayName": "Foundation Model spend (pay-per-token)",
                   "format": {
                     "type": "number-currency",
                     "currencyCode": "USD",

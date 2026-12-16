@@ -1,0 +1,83 @@
+# Lakelink Mobile AI Tokenomics Hub - metric view cdm_tmforum.tokenomics.tokenomics_empowerment_metrics
+# Created by @doc-sme (S1-DOC-KPI-EMPOWERMENT) 2026-12-11 with:
+#   CREATE OR REPLACE VIEW cdm_tmforum.tokenomics.tokenomics_empowerment_metrics WITH METRICS LANGUAGE YAML AS $$ <this file> $$
+# W30 dates are literal here (W30 is frozen, D-BOOTH-WINDOW). Booth figures: filter in_booth_window_w30 = true. All figures MEASURED W30.
+# UC tag telco_project=tokenomics_governance_hub could not be set (UC_TAG_POLICY_VALUE_NOT_ALLOWED, S0-HUMAN-TAG-VALUE); comment carries the interim marker.
+version: 1.1
+comment: >-
+  Lakelink Mobile AI Tokenomics Hub - KPI family Empowerment (pillar 2 of D-SCOPE-REAL-USAGE): KPI-DISTINCT-DESTINATION-MODELS,
+  KPI-MODEL-FAMILIES-IN-USE, KPI-GATEWAY-ENDPOINTS-SERVED, KPI-MCP-TOOL-CALL-VOLUME, KPI-TELCO-MODEL-SHARE.
+  Real usage only: frozen W30 snapshot cdm_tmforum.tokenomics.tokenomics_w30_usage_agg (built-in system.ai_gateway.usage, this workspace,
+  event_date 2026-11-04..2026-12-03 UTC, D-BOOTH-WINDOW, D-MV-W30-ONLY). Every figure is MEASURED W30 (D-SCALE-CLAIMS).
+  Distinct model counts count destination_model names as recorded by Unity Gateway (one model can appear under two spellings, e.g. display name and endpoint id);
+  model_family normalizes them. Callable-model catalog (73 system.ai models via GET /ai-gateway/v1/models) and requester multi-model adoption are not in this
+  view: they need the S1-MODEL-CATALOG view and an invoker-independent requester snapshot. Telco-specific rule v1: model or endpoint name matches telco|wirelessgpt.
+  Sources: Databricks AI Gateway usage system table docs (https://docs.databricks.com/aws/en/ai-gateway/); FinOps Foundation FinOps for AI
+  (https://www.finops.org/framework/technology-categories/ai/). Owner @doc-sme (S1-DOC-KPI-EMPOWERMENT). [telco_project=tokenomics_governance_hub]
+source: cdm_tmforum.tokenomics.tokenomics_w30_usage_agg
+dimensions:
+  - name: event_date
+    expr: event_date
+    comment: UTC date of the gateway request (W30 only).
+  - name: in_booth_window_w30
+    expr: event_date >= DATE'2026-11-04' AND event_date < DATE'2026-12-04'
+    comment: True inside canonical booth window W30 (Nov 4 - Dec 3, 2026 UTC, D-BOOTH-WINDOW). Required filter for every booth figure.
+    synonyms: [W30, booth window]
+  - name: endpoint_name
+    expr: endpoint_name
+    comment: Aliased gateway endpoint name (privacy rule PR-2). NULL on MCP tool-call rows.
+  - name: destination_model
+    expr: destination_model
+    comment: Destination model name as recorded by Unity Gateway; NULL for MCP tool calls and model-less errors.
+  - name: model_family
+    expr: CASE WHEN destination_model IS NULL THEN 'none' WHEN lower(destination_model) rlike 'claude' THEN 'Claude' WHEN lower(destination_model) rlike 'gemini' THEN 'Gemini' WHEN lower(destination_model) rlike 'gpt' THEN 'GPT' WHEN lower(destination_model) rlike 'llama' THEN 'Llama' WHEN lower(destination_model) rlike 'qwen' THEN 'Qwen' WHEN lower(destination_model) rlike 'gte' THEN 'GTE' WHEN lower(destination_model) rlike 'bge' THEN 'BGE' ELSE 'Other' END
+    comment: Model family from the destination model name (family rule v1, @doc-sme). 'none' = MCP tool calls and model-less errors.
+    synonyms: [family, model provider family]
+  - name: is_telco_specific
+    expr: lower(concat_ws(' ', destination_model, endpoint_name)) rlike 'telco|wirelessgpt'
+    comment: Telco-specific model rule v1 - destination model or endpoint name contains telco or wirelessgpt (e.g. the lakelink-telco service).
+  - name: service_type
+    expr: service_type
+    comment: Unity Gateway service type - MODEL_SERVICE, MCP_SERVICE (tool call, 0 tokens) or NULL.
+  - name: api_type
+    expr: api_type
+    comment: API surface (chat, completions, embeddings, responses).
+  - name: is_model_request
+    expr: destination_model IS NOT NULL
+    comment: True for usage rows with a destination model (model inference requests); excludes MCP tool calls and model-less errors (D-SCALE-CLAIMS amended 2026-12-07).
+measures:
+  - name: model_request_count
+    expr: SUM(request_count) FILTER (WHERE destination_model IS NOT NULL)
+    comment: Model inference requests (rows with a destination model). Denominator for telco_model_share.
+    synonyms: [model requests]
+  - name: mcp_tool_call_count
+    expr: SUM(request_count) FILTER (WHERE service_type = 'MCP_SERVICE')
+    comment: KPI-MCP-TOOL-CALL-VOLUME. MCP tool calls through Unity Gateway MCP services (0 tokens); never added to model-request denominators.
+    synonyms: [MCP calls, tool calls]
+  - name: distinct_destination_models
+    expr: COUNT(DISTINCT destination_model)
+    comment: KPI-DISTINCT-DESTINATION-MODELS. Distinct destination model names that served at least one request (names as recorded, not normalized).
+    synonyms: [models in use, destination models]
+  - name: model_families_in_use
+    expr: COUNT(DISTINCT model_family) FILTER (WHERE destination_model IS NOT NULL)
+    comment: KPI-MODEL-FAMILIES-IN-USE. Distinct model families (family rule v1) that served at least one request. Do not group by model_family.
+    synonyms: [model families]
+  - name: gateway_endpoints_served
+    expr: COUNT(DISTINCT endpoint_name)
+    comment: KPI-GATEWAY-ENDPOINTS-SERVED. Distinct aliased gateway endpoints with at least one request (MCP rows carry no endpoint name).
+    synonyms: [endpoints served, endpoints]
+  - name: model_endpoints_served
+    expr: COUNT(DISTINCT endpoint_name) FILTER (WHERE destination_model IS NOT NULL)
+    comment: Distinct aliased gateway endpoints that served at least one model inference request.
+  - name: telco_model_request_count
+    expr: COALESCE(SUM(request_count) FILTER (WHERE destination_model IS NOT NULL AND is_telco_specific), 0)
+    comment: Model inference requests served by telco-specific models (rule v1); 0 when none matched.
+  - name: telco_model_share
+    expr: MEASURE(telco_model_request_count) / NULLIF(MEASURE(model_request_count), 0)
+    comment: KPI-TELCO-MODEL-SHARE. Telco-specific model requests / model inference requests. Do not group by is_telco_specific.
+    synonyms: [telco share, WirelessGPT share]
+    format:
+      type: percentage
+      decimal_places:
+        type: exact
+        places: 2
