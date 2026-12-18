@@ -71,6 +71,21 @@ GUARDED_ROUTE = f"{SCHEMA}.lakelink-optimized-route"
 # redacts without returning databricks_service_policy, so the UI shows a name the
 # backend reports, never a client-side guess (S3-DESIGN-GUARDRAILS-TAB #8).
 REDACT_POLICY = "lakelink-redact-contact-pii"
+# DES-APP-RAW-NAMES-20261216: booth copy uses display names, never raw endpoint,
+# service or policy ids. Raw ids stay in non-rendered fields (service, policy_id).
+SERVICE_LABELS = {
+    DEFAULT_ROUTE: "Default route",
+    GUARDED_ROUTE: "Optimized route",
+    TIERS["frontier"]["service"]: "Optimized route, Frontier model",
+    TIERS["open"]["service"]: "Optimized route, Open weight model",
+    TIERS["telco"]["service"]: "Optimized route, Telco (WirelessGPT) model",
+}
+POLICY_LABELS = {
+    "lakelink-block-card-ssn": "Block card and SSN numbers",
+    "lakelink-redact-contact-pii": "Redact contact details",
+    "lakelink-block-jailbreak": "Block jailbreak attempts",
+    "lakelink-block-unsafe-content": "Block unsafe content",
+}
 # Fictional, checksum-valid test values only (no real people).
 GUARD_SCENARIOS = {
     "allowed": "Summarize in one sentence: a cell site in sector 12 lost backhaul for 20 minutes overnight.",
@@ -142,8 +157,7 @@ def route(req: RouteRequest):
             task_type, classify_ms = _classify(req.prompt)
         except Exception as e:  # classifier is scale-to-zero; name it in the error
             return JSONResponse(status_code=502, content={
-                "error": f"lakelink-classifier did not answer ({type(e).__name__}). It may be cold-starting; retry in 30s.",
-                "endpoint": "lakelink-classifier"})
+                "error": f"The task classifier did not answer ({type(e).__name__}). It may be cold-starting; retry in 30s."})
         tier = TASK_MAP.get(task_type, "open")
         service = TIERS[tier]["service"]
         system = TELCO_SYSTEM_PROMPT if tier == "telco" else None
@@ -151,7 +165,7 @@ def route(req: RouteRequest):
     r, latency_ms = _chat(service, req.prompt, req.mode, system)
     if r.status_code != 200:
         return JSONResponse(status_code=502, content={
-            "error": f"{service} returned HTTP {r.status_code}", "endpoint": service,
+            "error": f"The {SERVICE_LABELS.get(service, 'model service')} returned HTTP {r.status_code}",
             "detail": r.text[:400]})
     data = r.json()
     usage = data.get("usage", {}) or {}
@@ -163,7 +177,7 @@ def route(req: RouteRequest):
     t = TIERS[tier]
     cost = None if t["usd_per_1m"] is None else (inp + out) * t["usd_per_1m"] / 1e6
     return {
-        "mode": req.mode, "service": service, "served_model": served,
+        "mode": req.mode, "service": service, "service_label": SERVICE_LABELS.get(service, ""), "served_model": served,
         "tier": tier, "tier_label": t["label"], "model_label": t["model"],
         "task_type": task_type, "override": tier != "frontier",
         "input_tokens": inp, "output_tokens": out,
@@ -191,7 +205,7 @@ def guardrails(req: GuardRequest):
                 "as_of_utc": _as_of_utc()}
     if r.status_code != 200:
         return JSONResponse(status_code=502, content={
-            "error": f"{GUARDED_ROUTE} returned HTTP {r.status_code}", "endpoint": GUARDED_ROUTE,
+            "error": f"The Optimized route returned HTTP {r.status_code}",
             "detail": r.text[:400]})
     data = r.json()
     pol = data.get("databricks_service_policy")
@@ -207,7 +221,7 @@ def guardrails(req: GuardRequest):
         policy = REDACT_POLICY
         reason = reason or "Email and phone replaced with placeholders by the transform policy on this service."
     return {"scenario": req.scenario, "prompt": prompt, "service": GUARDED_ROUTE, "outcome": outcome,
-            "policy": policy, "reason": reason,
+            "policy": POLICY_LABELS.get(policy, policy) if policy else None, "policy_id": policy, "reason": reason,
             "response": content, "latency_ms": latency_ms, "served_model": data.get("model", ""),
             "as_of_utc": _as_of_utc()}
 

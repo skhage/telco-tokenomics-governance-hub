@@ -13,11 +13,13 @@ comment: >-
   W30 snapshots only, no live branch (D-MV-W30-ONLY); post-W30 LIVE figures come from tokenomics_gateway_usage_v.
   Booth figures use window W30 = event/usage date 2026-11-04..2026-12-03 UTC (D-BOOTH-WINDOW); filter in_booth_window_w30 = true.
   Every figure from this view is MEASURED (D-SCALE-CLAIMS). Model tier = model-name rule v1 (S1-DOC-KPI-CLAIM-LABELS): embedding first, then whole-token nano|mini|haiku|flash|lite = other_proprietary, then frontier = opus, sonnet, gpt-5, gpt-6, gemini-*-pro.
+  KPI-FRONTIER-SHARE-SPEND = frontier_share_token_spend (pay-per-token TOKEN spend only, CFO-Q-20261205-2); the mixed TOKEN+COMPUTE_TIME measure frontier_share_spend was removed because
+  FM COMPUTE_TIME is batch inference (billing offering_type BATCH_INFERENCE) with no gateway tokens or tier-comparable traffic. It is a spend share, never a request share and never the dropped 85% frontier skew.
   Sources: FinOps Foundation FinOps for AI (https://www.finops.org/framework/technology-categories/ai/); Databricks AI Gateway usage tracking and billing system tables docs.
   Model-request KPIs (S1-DOC-MV-MCP-SPLIT, D-SCALE-CLAIMS amended 2026-12-07): booth frontier request share and cost per inference use model_request_count
   (usage rows with a destination model), which excludes MCP tool calls (gateway_service_type MCP_SERVICE, 0 tokens) and model-less errors;
   MCP tool calls are counted separately as mcp_tool_call_count (Empowerment).
-  Owner @doc-sme (S1-DOC-MV-SPEND, S1-DOC-MV-MCP-SPLIT). [telco_project=tokenomics_governance_hub]
+  Owner @doc-sme (S1-DOC-MV-SPEND, S1-DOC-MV-MCP-SPLIT, CFO-Q-20261205-2). [telco_project=tokenomics_governance_hub]
 source: |-
   WITH usage_rows AS (
     SELECT event_date, endpoint_name, billed_endpoint, destination_model, api_type, is_error, service_type,
@@ -87,7 +89,7 @@ dimensions:
     comment: Billing serving type (FOUNDATION_MODEL, MODEL, GPU_MODEL, FEATURE; NULL for AI_GATEWAY); billing rows only.
   - name: usage_type
     expr: usage_type
-    comment: Billing usage type (TOKEN = pay-per-token traffic, COMPUTE_TIME = e.g. batch ai_query); billing rows only.
+    comment: Billing usage type, billing rows only. TOKEN = pay-per-token traffic (has gateway tokens). COMPUTE_TIME on FOUNDATION_MODEL = batch inference (billing offering_type BATCH_INFERENCE) - ai_query and AI Functions such as ai_translate run from jobs, Lakeflow pipelines and SQL warehouses; not provisioned throughput; no gateway tokens.
 measures:
   - name: request_count
     expr: SUM(request_count)
@@ -128,7 +130,7 @@ measures:
         places: 1
   - name: total_ai_spend_usd
     expr: SUM(list_cost_usd) FILTER (WHERE serving_type = 'FOUNDATION_MODEL')
-    comment: KPI-TOTAL-AI-SPEND. Scope = serving_type FOUNDATION_MODEL (pay-per-token TOKEN + COMPUTE_TIME) at list price. Excludes MODEL, GPU_MODEL, FEATURE and AI_GATEWAY rows (see all_serving_spend_usd).
+    comment: KPI-TOTAL-AI-SPEND (Foundation Model spend). Scope = serving_type FOUNDATION_MODEL at list price = pay-per-token TOKEN spend plus COMPUTE_TIME batch inference (billing offering_type BATCH_INFERENCE - ai_query and AI Functions such as ai_translate from jobs, Lakeflow pipelines and SQL warehouses; not provisioned throughput). Excludes MODEL, GPU_MODEL, FEATURE and AI_GATEWAY rows (see all_serving_spend_usd).
     synonyms: [AI spend, foundation model spend]
     format:
       type: currency
@@ -138,7 +140,7 @@ measures:
         places: 2
   - name: fm_token_spend_usd
     expr: SUM(list_cost_usd) FILTER (WHERE serving_type = 'FOUNDATION_MODEL' AND usage_type = 'TOKEN')
-    comment: Foundation-model pay-per-token (usage_type TOKEN) spend at list price; numerator of the per-token and per-request rates.
+    comment: Foundation-model pay-per-token (usage_type TOKEN) spend at list price; numerator of the per-token and per-request rates and denominator of frontier_share_token_spend.
     format:
       type: currency
       currency_code: USD
@@ -192,9 +194,19 @@ measures:
       decimal_places:
         type: exact
         places: 1
-  - name: frontier_share_spend
-    expr: SUM(list_cost_usd) FILTER (WHERE serving_type = 'FOUNDATION_MODEL' AND model_tier = 'frontier') / NULLIF(MEASURE(total_ai_spend_usd), 0)
-    comment: KPI-FRONTIER-SHARE-SPEND. Frontier FM list-price spend / total_ai_spend_usd; tier taken from the billed endpoint name. Do not group by model_tier.
+  - name: frontier_token_spend_usd
+    expr: SUM(list_cost_usd) FILTER (WHERE serving_type = 'FOUNDATION_MODEL' AND usage_type = 'TOKEN' AND model_tier = 'frontier')
+    comment: Frontier-tier Foundation Model pay-per-token (TOKEN) spend at list price; tier taken from the billed endpoint name. Numerator of frontier_share_token_spend.
+    format:
+      type: currency
+      currency_code: USD
+      decimal_places:
+        type: exact
+        places: 2
+  - name: frontier_share_token_spend
+    expr: MEASURE(frontier_token_spend_usd) / NULLIF(MEASURE(fm_token_spend_usd), 0)
+    comment: KPI-FRONTIER-SHARE-SPEND (CFO-Q-20261205-2). Frontier share of pay-per-token Foundation Model spend at list price (TOKEN only; batch-inference COMPUTE_TIME excluded because it has no gateway tokens). Booth label - MEASURED W30, share of pay-per-token spend, not a request share (frontier request share is frontier_share_model_requests). Never present it as the dropped 85% frontier skew. Do not group by model_tier.
+    synonyms: [frontier spend share, frontier token spend share]
     format:
       type: percentage
       decimal_places:

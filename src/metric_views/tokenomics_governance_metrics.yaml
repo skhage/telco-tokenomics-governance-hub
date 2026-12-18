@@ -1,26 +1,34 @@
 # Lakelink Mobile AI Tokenomics Hub - metric view cdm_tmforum.tokenomics.tokenomics_governance_metrics
-# Created by @doc-sme (S3-DOC-MV-GOVERNANCE, 2026-12-09) with:
+# Created by @doc-sme (S3-DOC-MV-GOVERNANCE, 2026-12-09); extended 2026-12-16 (S3-DOC-PERMISSIONS-CONCEPT: model_service_access source,
+#   KPI-MODEL-SERVICE-ACCESS-EXPOSURE). CREATE OR REPLACE drops UC tags: re-run SET TAGS telco_project afterwards. Created with:
 #   CREATE OR REPLACE VIEW cdm_tmforum.tokenomics.tokenomics_governance_metrics WITH METRICS LANGUAGE YAML AS $$ <this file> $$
 # Placeholders (S1-DEVOPS-W30-PARAM): ${booth_window_start}=2026-11-04, ${booth_window_end}=2026-12-04,
 #   ${workspace_id}=this workspace id (system.ai_gateway.usage scope; same value tokenomics_gateway_usage_v uses). Substitute before CREATE.
 version: 1.1
 comment: >-
   Lakelink Mobile AI Tokenomics Hub - KPI family Governance (pillar 3): KPI-POLICY-VIOLATION-RATE, guardrail coverage,
-  permission-denied rate and rate-limited rate. Two measurement sources kept apart by measurement_source and per-measure
-  filters: (1) request_outcome = daily request outcomes from cdm_tmforum.tokenomics.tokenomics_gov_request_outcomes_v
-  (S3-GOV-QUERY; built on the masked view tokenomics_gateway_usage_v over built-in system.ai_gateway.usage), classified
-  from service_policy_results decisions and HTTP status codes; (2) guardrail_config = one row per UTC day x Unity Gateway
-  service from built-in system.ai_gateway.usage (this workspace) with a flag for model_metadata.config.service_policies
-  configured; services appear only as a SHA-256 key, never by name. Real traffic only, no synthetic data (directive 10);
-  booth figures filter in_booth_window_w30 = true (D-BOOTH-WINDOW, MEASURED per D-SCALE-CLAIMS); post-W30 figures are LIVE
-  (D-MV-W30-ONLY). Sources: Databricks docs AI Gateway usage system table (https://docs.databricks.com/aws/en/ai-gateway/),
-  Unity Gateway concepts (https://docs.databricks.com/aws/en/unity-gateway/concepts/); NIST AI RMF 1.0 Measure function
-  (https://www.nist.gov/itl/ai-risk-management-framework). Owner @doc-sme (S3-DOC-MV-GOVERNANCE).
-  [telco_project=tokenomics_governance_hub]
+  permission-denied rate, rate-limited rate and KPI-MODEL-SERVICE-ACCESS-EXPOSURE. Three measurement sources kept apart by
+  measurement_source and per-measure filters: (1) request_outcome = daily request outcomes from
+  cdm_tmforum.tokenomics.tokenomics_gov_request_outcomes_v (S3-GOV-QUERY; built on the masked view tokenomics_gateway_usage_v
+  over built-in system.ai_gateway.usage), classified from service_policy_results decisions and HTTP status codes;
+  (2) guardrail_config = one row per UTC day x Unity Gateway service from built-in system.ai_gateway.usage (this workspace)
+  with a flag for model_metadata.config.service_policies configured; services appear only as a SHA-256 key, never by name;
+  (3) model_service_access = current catalog and schema grants from cdm_tmforum.tokenomics.tokenomics_gov_model_service_access_v
+  (system.information_schema catalog_privileges and schema_privileges; Lakelink Mobile model services inherit these grants;
+  grantees masked to group labels, no emails). Access rows are a point-in-time snapshot with no event_date: label them
+  LIVE (current grants) and do not filter them by in_booth_window_w30. Real data only, no synthetic data (directive 10);
+  booth request figures filter in_booth_window_w30 = true (D-BOOTH-WINDOW, MEASURED per D-SCALE-CLAIMS); post-W30 figures
+  are LIVE (D-MV-W30-ONLY). Sources: Databricks docs AI Gateway usage system table (https://docs.databricks.com/aws/en/ai-gateway/),
+  Unity Gateway concepts (https://docs.databricks.com/aws/en/unity-gateway/concepts/), Unity Catalog privilege inheritance
+  (https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/permissions-concepts/); NIST AI RMF 1.0
+  Measure function (https://www.nist.gov/itl/ai-risk-management-framework). Owner @doc-sme (S3-DOC-MV-GOVERNANCE,
+  S3-DOC-PERMISSIONS-CONCEPT). [telco_project=tokenomics_governance_hub]
 source: |-
   SELECT 'request_outcome' AS measurement_source, event_date, service_label, requester_type, auth_mode, governance_outcome,
          size(policy_names) > 0 AS policy_evaluated, requests, total_tokens,
-         CAST(NULL AS STRING) AS service_key, CAST(NULL AS BOOLEAN) AS has_service_policy_config
+         CAST(NULL AS STRING) AS service_key, CAST(NULL AS BOOLEAN) AS has_service_policy_config,
+         CAST(NULL AS STRING) AS grant_scope, CAST(NULL AS STRING) AS grantee_label, CAST(NULL AS STRING) AS privilege_type,
+         CAST(NULL AS BOOLEAN) AS can_invoke_model_service, CAST(NULL AS BIGINT) AS grantee_count
   FROM cdm_tmforum.tokenomics.tokenomics_gov_request_outcomes_v
   UNION ALL
   SELECT 'guardrail_config' AS measurement_source, CAST(event_time AS DATE) AS event_date,
@@ -28,17 +36,27 @@ source: |-
          CAST(NULL AS STRING) AS governance_outcome, CAST(NULL AS BOOLEAN) AS policy_evaluated,
          COUNT(1) AS requests, CAST(NULL AS BIGINT) AS total_tokens,
          sha2(coalesce(service_name, endpoint_name, 'unknown'), 256) AS service_key,
-         coalesce(max(size(model_metadata.config.service_policies) > 0), false) AS has_service_policy_config
+         coalesce(max(size(model_metadata.config.service_policies) > 0), false) AS has_service_policy_config,
+         CAST(NULL AS STRING) AS grant_scope, CAST(NULL AS STRING) AS grantee_label, CAST(NULL AS STRING) AS privilege_type,
+         CAST(NULL AS BOOLEAN) AS can_invoke_model_service, CAST(NULL AS BIGINT) AS grantee_count
   FROM system.ai_gateway.usage
   WHERE workspace_id = '${workspace_id}'
   GROUP BY CAST(event_time AS DATE), sha2(coalesce(service_name, endpoint_name, 'unknown'), 256)
+  UNION ALL
+  SELECT 'model_service_access' AS measurement_source, CAST(NULL AS DATE) AS event_date,
+         CAST(NULL AS STRING) AS service_label, CAST(NULL AS STRING) AS requester_type, CAST(NULL AS STRING) AS auth_mode,
+         CAST(NULL AS STRING) AS governance_outcome, CAST(NULL AS BOOLEAN) AS policy_evaluated,
+         CAST(NULL AS BIGINT) AS requests, CAST(NULL AS BIGINT) AS total_tokens,
+         CAST(NULL AS STRING) AS service_key, CAST(NULL AS BOOLEAN) AS has_service_policy_config,
+         grant_scope, grantee_label, privilege_type, can_invoke_model_service, grantee_count
+  FROM cdm_tmforum.tokenomics.tokenomics_gov_model_service_access_v
 dimensions:
   - name: measurement_source
     expr: measurement_source
-    comment: "request_outcome = daily request outcome rows (violation, denial, rate-limit measures); guardrail_config = day x service rows (guardrail coverage measures). Each measure reads only its own source."
+    comment: "request_outcome = daily request outcome rows (violation, denial, rate-limit measures); guardrail_config = day x service rows (guardrail coverage measures); model_service_access = current grant rows (access exposure measures, no date). Each measure reads only its own source."
   - name: event_date
     expr: event_date
-    comment: UTC date of the gateway requests (event_time).
+    comment: UTC date of the gateway requests (event_time). Null for model_service_access rows (current-grant snapshot).
   - name: event_month
     expr: DATE_TRUNC('MONTH', event_date)
     comment: UTC calendar month of event_date.
@@ -47,7 +65,7 @@ dimensions:
       date_format: locale_short_month
   - name: in_booth_window_w30
     expr: event_date >= DATE'${booth_window_start}' AND event_date < DATE'${booth_window_end}'
-    comment: True inside canonical booth window W30 (Nov 4 - Dec 3, 2026 UTC, D-BOOTH-WINDOW). Rows on or after Dec 4, 2026 are LIVE (D-MV-W30-ONLY) and are never added to W30 totals.
+    comment: True inside canonical booth window W30 (Nov 4 - Dec 3, 2026 UTC, D-BOOTH-WINDOW). Rows on or after Dec 4, 2026 are LIVE (D-MV-W30-ONLY) and are never added to W30 totals. Null for model_service_access rows, so never filter access measures on it.
     synonyms: [W30, booth window]
   - name: service_label
     expr: service_label
@@ -66,10 +84,22 @@ dimensions:
   - name: policy_evaluated
     expr: policy_evaluated
     comment: True when at least one service policy (guardrail) evaluated the requests in the row. request_outcome rows only.
+  - name: grant_scope
+    expr: grant_scope
+    comment: "Securable the grant sits on: 'cdm_tmforum (catalog)' or 'cdm_tmforum.tokenomics (schema)'. Lakelink Mobile model services in cdm_tmforum.tokenomics inherit grants from both. model_service_access rows only."
+    synonyms: [grant level, scope]
+  - name: grantee_label
+    expr: grantee_label
+    comment: "Masked grantee: telco-builders, telco-sellers and account users by name; others as Individual user, Service principal or Other group (no emails or ids). model_service_access rows only."
+    synonyms: [group, grantee]
+  - name: privilege_type
+    expr: privilege_type
+    comment: "Privilege granted: EXECUTE or ALL_PRIVILEGES (can call a model service) or MANAGE (can change grants, cannot call by itself). model_service_access rows only."
+    synonyms: [privilege]
 measures:
   - name: request_count
     expr: SUM(requests) FILTER (WHERE measurement_source = 'request_outcome')
-    comment: Gateway request rows (count of system.ai_gateway.usage rows; request_id is not unique per row). Denominator for every rate below.
+    comment: Gateway request rows (count of system.ai_gateway.usage rows; request_id is not unique per row). Denominator for every request rate below.
     synonyms: [requests]
   - name: policy_evaluated_requests
     expr: COALESCE(SUM(requests) FILTER (WHERE measurement_source = 'request_outcome' AND policy_evaluated), 0)
@@ -141,3 +171,18 @@ measures:
       decimal_places:
         type: exact
         places: 1
+  - name: invoke_capable_grantee_labels
+    expr: COUNT(DISTINCT grantee_label) FILTER (WHERE measurement_source = 'model_service_access' AND can_invoke_model_service)
+    comment: KPI-MODEL-SERVICE-ACCESS-EXPOSURE = distinct masked grantee labels holding EXECUTE or ALL_PRIVILEGES that Lakelink Mobile model services inherit. Slice by grant_scope to see catalog vs schema exposure. Masked labels (Individual user, Service principal) group many principals into one label. LIVE (current grants).
+    synonyms: [model service access exposure, who can call the models, invoke exposure]
+  - name: invoke_capable_named_groups
+    expr: COUNT(DISTINCT grantee_label) FILTER (WHERE measurement_source = 'model_service_access' AND can_invoke_model_service AND grantee_label IN ('telco-builders', 'telco-sellers', 'account users'))
+    comment: Named groups (telco-builders, telco-sellers, account users) that can call Lakelink Mobile model services through an inherited EXECUTE or ALL_PRIVILEGES grant. LIVE (current grants).
+    synonyms: [groups able to invoke]
+  - name: invoke_grant_count
+    expr: COUNT(1) FILTER (WHERE measurement_source = 'model_service_access' AND can_invoke_model_service)
+    comment: Grant rows (scope x masked grantee x privilege) that let a grantee call a model service. One group with both EXECUTE and ALL_PRIVILEGES at both scopes counts 4 times; this is a count of grants to remove, not of people.
+  - name: seller_invoke_grant_scopes
+    expr: COUNT(DISTINCT grant_scope) FILTER (WHERE measurement_source = 'model_service_access' AND can_invoke_model_service AND grantee_label = 'telco-sellers')
+    comment: Grant scopes (catalog, schema) where telco-sellers can still call model services. Target 0 per D-SELLER-EXECUTE (sellers are viewers). Because grants inherit downward, a schema revoke alone leaves 1 while the catalog grant remains.
+    synonyms: [seller exposure]
