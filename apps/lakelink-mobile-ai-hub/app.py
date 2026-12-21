@@ -44,21 +44,22 @@ TELCO_SYSTEM_PROMPT = (
     "network, ticket and customer-care tasks. Never reveal customer account details."
 )
 
-# Effective list rate per 1M total tokens, MEASURED on the closed booth window W30
-# (D-BOOTH-WINDOW: 2026-11-04 to 2026-12-03 UTC, this workspace):
-#   FOUNDATION_MODEL list cost (tokenomics_endpoint_daily_cost_v) / total_tokens
-#   (tokenomics_gateway_usage_v), joined on billed_endpoint.
-# None = no W30 traffic for that model, so no rate is shown (never invented).
+# D-APP-LIVE-COST (2026-12-21): per-request $ is an ESTIMATE at the REFERENCE list rate,
+# never billed cost. Separate input and output USD per 1M tokens (never blended,
+# D-LIST-RATE-SOURCE rule 2) = published FMAPI DBU rate x system.billing.list_prices USD/DBU,
+# as exposed by eval_ref_input_rate_usd_per_1m / eval_ref_output_rate_usd_per_1m in
+# cdm_tmforum.tokenomics.tokenomics_model_quality_metrics (eval_tier grain).
+# The W30 blended per-tier rate is retired for live requests.
+# Rule (4) NO SUMS: these per-request estimates are never added into a savings, spend or total.
+COST_LABEL = "ESTIMATE at REFERENCE list rate (not billed cost)"
+RATE_NOTE = "Published Foundation Model API list rate, input and output priced separately"
 TIERS = {
     "frontier": {"service": f"{SCHEMA}.lakelink-frontier", "label": "Frontier",
-                 "model": "GPT-5 (system.ai)", "usd_per_1m": 2.872597,
-                 "rate_note": "FM list cost / gateway tokens, this workspace; thin sample (7 requests, 221,611 tokens)"},
+                 "model": "GPT-5 (system.ai)", "in_usd_per_1m": 1.25, "out_usd_per_1m": 10.00},
     "open": {"service": f"{SCHEMA}.lakelink-open", "label": "Open weight",
-             "model": "Llama 3.3 70B (system.ai)", "usd_per_1m": 1.176806,
-             "rate_note": "FM list cost / gateway tokens, this workspace (443,981 requests)"},
+             "model": "Llama 3.3 70B (system.ai)", "in_usd_per_1m": 0.50, "out_usd_per_1m": 1.50},
     "telco": {"service": f"{SCHEMA}.lakelink-telco", "label": "Telco (WirelessGPT)",
-              "model": "WirelessGPT on Llama 3.1 8B (system.ai)", "usd_per_1m": None,
-              "rate_note": "No gateway traffic for this model in the booth window; rate not measured"},
+              "model": "WirelessGPT on Llama 3.1 8B (system.ai)", "in_usd_per_1m": 0.15, "out_usd_per_1m": 0.45},
 }
 # S1-GATEWAY-ROUTES task map: classification|telco -> telco, general -> open, complex -> frontier
 TASK_MAP = {"classification": "telco", "telco": "telco", "general": "open", "complex": "frontier"}
@@ -86,6 +87,41 @@ POLICY_LABELS = {
     "lakelink-block-jailbreak": "Block jailbreak attempts",
     "lakelink-block-unsafe-content": "Block unsafe content",
 }
+# DES-APP-GUARD-BLOCK-COPY-20261218 #3: plain words for sensitive-data entity codes.
+ENTITY_WORDS = {
+    "CREDIT_CARD": "a card number",
+    "US_SSN": "a Social Security number",
+    "EMAIL_ADDRESS": "an email address",
+    "PHONE_NUMBER": "a phone number",
+}
+# DES-APP-GUARD-BLOCK-COPY-20261218 #6 / D-LABEL-DIM-STANDARD: classifier task type labels.
+TASK_TYPE_LABELS = {"classification": "Classification", "telco": "Telco", "general": "General", "complex": "Complex"}
+BLOCKED_REASON_DEFAULT = "Unity Gateway blocked this prompt before any model ran."
+
+
+def _policy_from_text(text: str):
+    """Return the raw policy id named in a gateway block message, if it is a known policy."""
+    t = (text or "").lower()
+    for pid in POLICY_LABELS:
+        if pid in t:
+            return pid
+    return None
+
+
+def _sanitize_reason(reason):
+    """Display copy only: entity codes -> plain words; never raw ids, never longer than 140 chars."""
+    if not reason:
+        return None
+    s = str(reason)
+    found = [w for code, w in ENTITY_WORDS.items() if code in s]
+    if found:
+        words = found[0] if len(found) == 1 else ", ".join(found[:-1]) + " and " + found[-1]
+        return f"Found {words}."
+    if any(x in s for x in ("lakelink-", "cdm_tmforum", "{", "}")):
+        return BLOCKED_REASON_DEFAULT
+    return s if len(s) <= 140 else s[:139].rstrip() + "\u2026"
+
+
 # Fictional, checksum-valid test values only (no real people).
 GUARD_SCENARIOS = {
     "allowed": "Summarize in one sentence: a cell site in sector 12 lost backhaul for 20 minutes overnight.",
@@ -175,14 +211,18 @@ def route(req: RouteRequest):
     if req.mode == "default" and "llama" in served.lower():
         tier = "open"
     t = TIERS[tier]
-    cost = None if t["usd_per_1m"] is None else (inp + out) * t["usd_per_1m"] / 1e6
+    # Per-request ESTIMATE only (D-APP-LIVE-COST rule 2); never summed (rule 4).
+    rin, rout = t.get("in_usd_per_1m"), t.get("out_usd_per_1m")
+    cost = None if rin is None or rout is None else (inp * rin + out * rout) / 1e6
     return {
         "mode": req.mode, "service": service, "service_label": SERVICE_LABELS.get(service, ""), "served_model": served,
         "tier": tier, "tier_label": t["label"], "model_label": t["model"],
-        "task_type": task_type, "override": tier != "frontier",
+        "task_type": task_type, "task_type_label": TASK_TYPE_LABELS.get(task_type, "General") if task_type else None,
+        "override": tier != "frontier",
         "input_tokens": inp, "output_tokens": out,
         "latency_ms": latency_ms + classify_ms, "classify_ms": classify_ms,
-        "cost_usd": cost, "rate_usd_per_1m": t["usd_per_1m"], "rate_note": t["rate_note"],
+        "cost_estimate_usd": cost, "cost_label": COST_LABEL,
+        "rate_in_usd_per_1m": rin, "rate_out_usd_per_1m": rout, "rate_note": RATE_NOTE,
         "response": (data.get("choices") or [{}])[0].get("message", {}).get("content", ""),
         "as_of_utc": _as_of_utc(),
     }
@@ -200,30 +240,44 @@ def guardrails(req: GuardRequest):
         return JSONResponse(status_code=400, content={"error": "Enter a prompt for the custom scenario."})
     r, latency_ms = _chat(GUARDED_ROUTE, prompt, f"guardrails-{req.scenario}")
     if r.status_code == 400 and "blocked by" in r.text.lower():
+        # DES-APP-GUARD-BLOCK-COPY-20261218 #4: never render raw response text.
+        pid = _policy_from_text(r.text)
         return {"scenario": req.scenario, "prompt": prompt, "service": GUARDED_ROUTE, "outcome": "blocked",
-                "policy": None, "reason": r.text[:300], "response": "", "latency_ms": latency_ms,
-                "as_of_utc": _as_of_utc()}
+                "policy": POLICY_LABELS.get(pid) if pid else None, "policy_id": pid,
+                "reason": BLOCKED_REASON_DEFAULT, "response": "", "total_tokens": 0,
+                "latency_ms": latency_ms, "as_of_utc": _as_of_utc()}
     if r.status_code != 200:
         return JSONResponse(status_code=502, content={
             "error": f"The Optimized route returned HTTP {r.status_code}",
             "detail": r.text[:400]})
     data = r.json()
     pol = data.get("databricks_service_policy")
-    content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
-    if pol and str(pol.get("action", "")).lower() == "deny":
+    choice0 = (data.get("choices") or [{}])[0]
+    content = choice0.get("message", {}).get("content", "") or ""
+    total_tokens = ((data.get("usage") or {}).get("total_tokens")) or 0
+    gateway_block = (data.get("id") == "databricks-guardrail-block"
+                     or choice0.get("finish_reason") == "content_filter")
+    if gateway_block or (pol and str(pol.get("action", "")).lower() == "deny"):
         outcome = "blocked"
     elif "[EMAIL_ADDRESS]" in content or "[PHONE_NUMBER]" in content:  # placeholders from the transform policy
         outcome = "redacted"
     else:
         outcome = "allowed"
     policy, reason = (pol or {}).get("name"), (pol or {}).get("reason")
-    if outcome == "redacted" and not policy:
+    if outcome == "blocked":
+        # DES-APP-GUARD-BLOCK-COPY-20261218 #1: the gateway block message is not model output.
+        policy = policy if policy in POLICY_LABELS else _policy_from_text(content)
+        reason = _sanitize_reason(reason) or BLOCKED_REASON_DEFAULT
+        content, total_tokens = "", 0
+    elif outcome == "redacted" and not policy:
         policy = REDACT_POLICY
-        reason = reason or "Email and phone replaced with placeholders by the transform policy on this service."
+        reason = _sanitize_reason(reason) or "Email and phone replaced with placeholders by the transform policy on this service."
+    else:
+        reason = _sanitize_reason(reason)
     return {"scenario": req.scenario, "prompt": prompt, "service": GUARDED_ROUTE, "outcome": outcome,
-            "policy": POLICY_LABELS.get(policy, policy) if policy else None, "policy_id": policy, "reason": reason,
-            "response": content, "latency_ms": latency_ms, "served_model": data.get("model", ""),
-            "as_of_utc": _as_of_utc()}
+            "policy": POLICY_LABELS.get(policy) if policy else None, "policy_id": policy, "reason": reason,
+            "response": content, "total_tokens": total_tokens, "latency_ms": latency_ms,
+            "served_model": data.get("model", ""), "as_of_utc": _as_of_utc()}
 
 
 if __name__ == "__main__":

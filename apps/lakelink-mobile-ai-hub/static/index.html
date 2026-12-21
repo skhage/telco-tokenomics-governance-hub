@@ -123,10 +123,10 @@ svg.i{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.5;stro
    <button class="send" type="button" id="gsend">Send</button>
    <h2 style="margin-top:24px">Policies on this service</h2>
    <ol class="policies">
-    <li>Block card numbers and SSNs (detect sensitive data)</li>
-    <li>Redact email and phone (detect sensitive data)</li>
-    <li>Block jailbreaks (judge)</li>
-    <li>Block unsafe content (judge)</li>
+    <li>Block card and SSN numbers</li>
+    <li>Redact contact details</li>
+    <li>Block jailbreak attempts</li>
+    <li>Block unsafe content</li>
    </ol>
   </div>
   <div class="card" aria-live="polite" id="gresult">
@@ -269,26 +269,29 @@ async function sendGuard(){
      <div class="metric"><div class="k">Policy</div><div class="v" style="font-size:24px">${esc(d.policy||'None triggered')}</div>
       ${d.reason?`<div class="method">${esc(d.reason)}</div>`:''}</div>
      <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s','Live: this request, Unity Gateway response',{asOf:d.as_of_utc})}</div>
-     <div class="metric"><div class="k">Response</div>${d.response?aiLabel(d.model_label||'the Optimized route'):''}<div class="response">${esc(d.response||'(no model call: blocked before the model ran)')}</div></div>`;
+     <div class="metric"><div class="k">Response</div>${(d.response&&d.outcome!=='blocked'&&d.total_tokens!==0)?aiLabel(d.model_label||'the Optimized route'):''}<div class="response">${esc(d.response||'(no model call: blocked before the model ran)')}</div></div>`;
   }catch(err){out.innerHTML=guardErr(`Error: could not reach ${GUARD_SERVICE}.`);}
   finally{endBusy('gresult');}
 }
 function render(d){
   const src='Live: this request, Unity Gateway response';
   const L={asOf:d.as_of_utc};
-  const cost=d.cost_usd==null?null:centsLabel(d.cost_usd);
-  // Cost of this call is Live; the per-token rate it uses is an aggregate MEASURED figure, so it carries the window.
-  const costHtml=cost?ClaimBadge('live',cost,'Live: this request tokens x the measured list rate below',{asOf:d.as_of_utc,title:'$'+d.cost_usd+' USD'})
-     :`<div class="v">Not shown</div><div class="method">No measured rate for this model</div>`;
-  const rateHtml=d.rate_usd_per_1m==null?`<div class="v">Not measured</div><div class="method">${esc(d.rate_note)}</div><div class="window">${WINDOW_LABEL}</div>`
-     :ClaimBadge('measured','$'+d.rate_usd_per_1m.toFixed(2)+' / 1M tokens',d.rate_note);
+  // D-APP-LIVE-COST: per-request $ is an ESTIMATE at the REFERENCE list rate, never billed cost.
+  // Label text comes from app.py (cost_label). Rule 4: this value is shown for this request only and never summed.
+  const COST_LABEL=d.cost_label||'ESTIMATE at REFERENCE list rate (not billed cost)';
+  const cost=d.cost_estimate_usd==null?null:centsLabel(d.cost_estimate_usd);
+  const costHtml=cost?ClaimBadge('live',cost,COST_LABEL,{asOf:d.as_of_utc,title:'$'+d.cost_estimate_usd+' USD (estimate)'})
+     :`<div class="v">Not shown</div><div class="method">No reference list rate for this model</div>`;
+  // Reference rate is a published list price, not a W30 measurement, so it carries no MEASURED badge or window line.
+  const rateHtml=(d.rate_in_usd_per_1m==null||d.rate_out_usd_per_1m==null)?`<div class="v">Not available</div><div class="method">No reference list rate for this model</div>`
+     :`<div class="v">$${d.rate_in_usd_per_1m.toFixed(2)} in / $${d.rate_out_usd_per_1m.toFixed(2)} out</div><div class="method">per 1M tokens. ${esc(d.rate_note)}</div>`;
   document.getElementById('out').innerHTML=`
    <div class="metric"><div class="k">Model selected</div><span class="tier ${d.tier}">${esc(d.tier_label)}</span> <span>${esc(d.model_label)}</span>
-    <div class="method">${esc(d.service_label||ROUTE_SERVICE[d.mode]||'')}${d.task_type?` - classifier task type: ${esc(d.task_type)}`:''}</div></div>
+    <div class="method">${esc(d.service_label||ROUTE_SERVICE[d.mode]||'')}${d.task_type_label?` - classifier task type: ${esc(d.task_type_label)}`:''}</div></div>
    <div class="metric"><div class="k">Gateway overrode default</div><div class="v">${d.override?ICON.check+' Yes':ICON.x+' No'}</div></div>
    <div class="row">
-    <div class="metric"><div class="k">Cost (list)</div>${costHtml}</div>
-     <div class="metric"><div class="k">List rate used</div>${rateHtml}</div>
+    <div class="metric"><div class="k">Cost (estimate)</div>${costHtml}</div>
+     <div class="metric"><div class="k">Reference list rate</div>${rateHtml}</div>
     <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s',src+(d.classify_ms?`, incl. classifier ${d.classify_ms} ms`:''),L)}</div>
       <div class="metric"><div class="k">Input tokens</div>${ClaimBadge('live',d.input_tokens.toLocaleString(),src,L)}</div>
       <div class="metric"><div class="k">Output tokens</div>${ClaimBadge('live',d.output_tokens.toLocaleString(),src,L)}</div>
