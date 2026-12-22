@@ -177,7 +177,7 @@ Added 2026-12-06. Binding for @data-analyst (S2-DASHBOARD, S4-LANDING, Genie), @
 
 * W30 = [2026-11-04 00:00, 2026-12-04 00:00) UTC. The end date shown is Dec 3 because the window is closed at midnight Dec 4.
 * Keep the string on one line: in apps use `white-space: nowrap` on the window span; in Lakeview/slides never break it across lines.
-* Narrow-width exception (amended 2026-12-11, S3-DESIGN-APP): below 480px viewport width the app may let the window span wrap (`white-space: normal`) so WCAG 1.4.10 reflow passes at 320px. Booth sizes (1080p and up) keep nowrap.
+* Narrow-width exception (amended 2026-12-11, S3-DESIGN-APP; widened 2026-12-21, DES-APP-REFLOW-NAV-WINDOW-20261214): below 1440px viewport width the app lets the window span wrap (`white-space: normal`), so WCAG 1.4.10 reflow passes at 320px and the as-of and W30 lines do not overlap the next metric at 1280/1366px laptop widths. The 1920x1080 booth screen (1440px and wider) keeps nowrap.
 * If D-BOOTH-WINDOW moves, @pm changes the string in the decision and every surface updates in the same change. Do not hard-code it in more than one place per surface (app: one `WINDOW_LABEL` constant; dashboard: one text widget + descriptions).
 
 **Which numbers carry it**
@@ -187,7 +187,7 @@ Added 2026-12-06. Binding for @data-analyst (S2-DASHBOARD, S4-LANDING, Genie), @
 | Aggregate MEASURED (requests, tokens, error rate, spend, shares, tokens/request, savings on real traffic) | `W30: Nov 4 - Dec 3, 2026 (UTC)` |
 | MEASURED, annualized | `W30 measured x 365/30` + the W30 string |
 | ILLUSTRATIVE | The W30 string only inside the formula when the measured ratio comes from W30: "measured W30 waste ratio x 40B tokens/day input". Never on the badge itself. |
-| Live (live inference tile, live routing/guardrail call latency, cost per call) | `Live` or `Live, last 5 min`. Never W30. |
+| Live (live inference tile, live routing/guardrail call latency, cost per call) | `Live` or `Live, last 60 min` (amended 2026-12-17, DA-DES-LIVE-WINDOW-20261217: a 5-min window was empty 73% of minutes). Never W30. |
 
 **Placement and size by surface (10-foot readability, 1080p)**
 
@@ -195,7 +195,7 @@ Added 2026-12-06. Binding for @data-analyst (S2-DASHBOARD, S4-LANDING, Genie), @
 | --- | --- | --- | --- |
 | Lakeview tile | Widget description (subtitle): `MEASURED: <source>, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)` | Lakeview subtitle size (not adjustable), so the page strip below is the 10-ft carrier | default theme |
 | Lakeview page strip | Full-width markdown text widget, row 1 directly under the page title, 1 grid row tall: H3 `All MEASURED figures: W30: Nov 4 - Dec 3, 2026 (UTC), this workspace` | H3 (renders >= 20px), default text color | >= 4.5:1 |
-| Lakeview live tile | Description `MEASURED: Live, last 5 min`; the page strip does not apply to it, so add "(live tile excluded)" to the strip when the live tile is on the same page | as above | - |
+| Lakeview live tile | Description `LIVE: latest gateway calls, last 60 min, this workspace` (amended 2026-12-17). The W30 page strip does not apply to it: add "(live tile excluded)" to the strip only when the live tile shares a page with W30 figures; a live-only page carries no W30 text at all. Empty state: page note must say what an empty table means | as above | - |
 | App, panel method line | Second line of the method text under the number, its own line: `W30: Nov 4 - Dec 3, 2026 (UTC)` | 20px, slate-text #4A5D68 | 6.87 on white, 6.42 on surface |
 | App, header chip | Right side of the navy header bar, after the wordmark: `Data window W30: Nov 4 - Dec 3, 2026 (UTC)`; hidden under 1024px (method lines remain) | 20px, #F9F7F4 on navy | 12.71 |
 | App, accessibility | Number `aria-describedby` points to the method line that includes the window, so screen readers read source and window | - | - |
