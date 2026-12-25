@@ -1,0 +1,137 @@
+# Lakelink Mobile AI Tokenomics Hub - metric view cdm_tmforum.tokenomics.tokenomics_agent_run_metrics
+# Owner @doc-sme (X1-DOC-MV-AGENT-RUN). Created 2026-12-23 with CREATE OR REPLACE VIEW ... WITH METRICS LANGUAGE YAML.
+# Tag: telco_project = tokenomics_governance_hub. Thresholds per D-AGENT-RUN-THRESHOLDS (2026-12-23).
+version: 1.1
+comment: "Lakelink Mobile AI Tokenomics Hub - agent-run KPIs (one governed view per KPI family; @doc-sme, X1-DOC-MV-AGENT-RUN). Grain of source: one row per agent run (run_key x run_source) from cdm_tmforum.tokenomics.tokenomics_agent_run_v, a SESSION PROXY over system.ai_gateway.usage (not a trace), claim label PROXY. Thresholds frozen per D-AGENT-RUN-THRESHOLDS (2026-12-23): runaway = step_count > 240 OR total_tokens > 83,000,000 (W30 p95); retry storm = retry_count >= 3 (signal not yet observed). Cost = list_cost_usd, SUBSET OF TOKEN SPEND, PROXY: never add to Foundation Model spend. Always filter or group by run_window; never sum W30 and LIVE (D-MV-W30-ONLY, D-BOOTH-WINDOW W30 = [2026-11-04, 2026-12-04) UTC). No savings measure (D-AGENT-RUN-THRESHOLDS 4). Sources: system.ai_gateway.usage; tokenomics_showback_v list prices; FinOps Foundation FinOps for AI (cost per unit of work); D-AGENT-RUN-THRESHOLDS. [telco_project=tokenomics_governance_hub]"
+source: cdm_tmforum.tokenomics.tokenomics_agent_run_v
+dimensions:
+  - name: run_window
+    expr: run_window
+    comment: "Window of run_start_time: W30 = [2026-11-04, 2026-12-04) UTC (booth window, D-BOOTH-WINDOW), LIVE = from 2026-12-04, PRE_W30 = earlier. Always filter or group by this; never sum W30 and LIVE (D-MV-W30-ONLY)."
+  - name: claim_label
+    expr: claim_label
+    comment: "D-SCALE-CLAIMS label of the run: PROXY for every session_proxy run. Booth surfaces show this next to every figure."
+  - name: run_source
+    expr: run_source
+    comment: "otel_trace or session_proxy. Always session_proxy until OTel spans land (X-HUMAN-TRACE-TABLE)."
+  - name: run_status
+    expr: run_status
+    comment: "success (0 gateway errors), partial_error (some errors), failed (all requests errored). Success is a PROXY for business outcome."
+  - name: coding_agent
+    expr: coding_agent
+    comment: "Client agent product reported in session metadata (e.g. claude-code, codex), passed through."
+  - name: surface
+    expr: surface
+    comment: "Client surface reported in session metadata (most frequent value in the run), passed through."
+  - name: run_as_type
+    expr: run_as_type
+    comment: "service_principal, user or unknown: identity type the run calls the gateway as. No identities exposed."
+  - name: is_subagent_run
+    expr: is_subagent_run
+    comment: "TRUE when the run is a client subagent run."
+  - name: is_human_identity
+    expr: is_human_identity
+    comment: "TRUE when the run calls the gateway as a user rather than a service principal (identity hygiene)."
+  - name: run_start_date
+    expr: DATE(run_start_time)
+    comment: "UTC date of the first gateway request in the run. Runs are windowed by start time, so a W30 run can carry requests dated after 2026-12-04."
+  - name: run_start_month
+    expr: DATE_TRUNC('MONTH', run_start_time)
+    comment: "UTC calendar month of run_start_time."
+  - name: is_runaway_run
+    expr: step_count > 240 OR total_tokens > 83000000
+    comment: "TRUE when the run exceeds the frozen runaway ceiling: step_count > 240 OR total_tokens > 83,000,000 (W30 p95, D-AGENT-RUN-THRESHOLDS). Behaviour signal (loop risk), not waste."
+  - name: is_retry_storm_run
+    expr: retry_count >= 3
+    comment: "TRUE when the run has 3 or more extra gateway routing attempts (D-AGENT-RUN-THRESHOLDS). Signal not yet observed: retry_count = 0 in every W30 run (DOC-DE-RETRY-SIGNAL-20261222)."
+  - name: reports_reasoning_tokens
+    expr: reasoning_tokens IS NOT NULL
+    comment: "TRUE when the provider reported a reasoning-token value for the run (including 0). Base population for reasoning_token_share."
+measures:
+  - name: run_count
+    expr: COUNT(1)
+    comment: "Agent runs (session proxy). Denominator for every run rate. PROXY."
+  - name: total_list_cost_usd
+    expr: SUM(list_cost_usd)
+    comment: "List-price USD across runs. SUBSET OF TOKEN SPEND, PROXY: already inside Foundation Model spend, never add to it. W30 runs windowed by start time."
+    format:
+      type: currency
+      currency_code: USD
+  - name: cost_per_run_p50
+    expr: PERCENTILE(list_cost_usd, 0.5)
+    comment: "Median list-price USD per run (KPI-AGENT-RUN-COST). SUBSET OF TOKEN SPEND, PROXY."
+    format:
+      type: currency
+      currency_code: USD
+  - name: cost_per_run_p90
+    expr: PERCENTILE(list_cost_usd, 0.9)
+    comment: "90th percentile list-price USD per run (KPI-AGENT-RUN-COST). SUBSET OF TOKEN SPEND, PROXY."
+    format:
+      type: currency
+      currency_code: USD
+  - name: steps_per_run_p50
+    expr: PERCENTILE(step_count, 0.5)
+    comment: "Median steps per run; one gateway usage row = one step on the session proxy (KPI-AGENT-RUN-STEPS). PROXY."
+  - name: steps_per_run_p90
+    expr: PERCENTILE(step_count, 0.9)
+    comment: "90th percentile steps per run (KPI-AGENT-RUN-STEPS). PROXY."
+  - name: avg_steps_per_run
+    expr: AVG(step_count)
+    comment: "Mean steps per run (KPI-AGENT-RUN-STEPS). PROXY."
+  - name: tool_calls_per_run_p50
+    expr: PERCENTILE(tool_call_count, 0.5)
+    comment: "Median tool calls per run (KPI-AGENT-RUN-TOOL-CALLS). NULL on the session proxy because system.ai_gateway.usage reports no tool calls; show n/a, never 0, until OTel spans land."
+  - name: successful_run_count
+    expr: COUNT(1) FILTER (WHERE run_status = 'success')
+    comment: "Runs with 0 gateway errors (run_status = success). PROXY for a successful business outcome."
+  - name: cost_per_successful_run
+    expr: MEASURE(total_list_cost_usd) / NULLIF(MEASURE(successful_run_count), 0)
+    comment: "List-price USD of ALL runs divided by successful runs (KPI-COST-PER-SUCCESSFUL-AGENT-RUN; FinOps cost per successful outcome). NULL when there are no successes. SUBSET OF TOKEN SPEND, PROXY."
+    format:
+      type: currency
+      currency_code: USD
+  - name: runaway_run_count
+    expr: COUNT(1) FILTER (WHERE is_runaway_run)
+    comment: "Runs over the frozen runaway ceiling (step_count > 240 OR total_tokens > 83,000,000, D-AGENT-RUN-THRESHOLDS). PROXY."
+  - name: runaway_run_rate
+    expr: MEASURE(runaway_run_count) / NULLIF(MEASURE(run_count), 0)
+    comment: "Share of runs over the runaway ceiling (KPI-RUNAWAY-RUN-RATE). About 5% in W30 by construction (p95 ceiling); a monitoring rate for LIVE vs the frozen W30 baseline, NOT a waste KPI. PROXY."
+    format:
+      type: percentage
+  - name: runaway_cost_usd
+    expr: SUM(list_cost_usd) FILTER (WHERE is_runaway_run)
+    comment: "List-price USD in runaway runs. SUBSET OF TOKEN SPEND, PROXY. Cost concentration, not waste; never shown as savings."
+    format:
+      type: currency
+      currency_code: USD
+  - name: runaway_cost_share
+    expr: MEASURE(runaway_cost_usd) / NULLIF(MEASURE(total_list_cost_usd), 0)
+    comment: "List $ in runaway runs / all agent-run list $ (D-AGENT-RUN-THRESHOLDS 3). PROXY, SUBSET OF TOKEN SPEND, cost concentration, not waste. No savings figure may be derived from it."
+    format:
+      type: percentage
+  - name: retry_storm_run_count
+    expr: COUNT(1) FILTER (WHERE is_retry_storm_run)
+    comment: "Runs with retry_count >= 3 (D-AGENT-RUN-THRESHOLDS). Signal not yet observed; not used for a claim until DOC-DE-RETRY-SIGNAL-20261222 confirms the signal. PROXY."
+  - name: retry_storm_rate
+    expr: MEASURE(retry_storm_run_count) / NULLIF(MEASURE(run_count), 0)
+    comment: "Share of runs in a retry storm (KPI-RETRY-STORM-RATE). Signal not yet observed: show 'signal not yet observed', not 0%, until DOC-DE-RETRY-SIGNAL-20261222 confirms retry_count is populated. PROXY."
+    format:
+      type: percentage
+  - name: reasoning_reporting_run_count
+    expr: COUNT(1) FILTER (WHERE reports_reasoning_tokens)
+    comment: "Runs where the provider reported a reasoning-token value (including 0). Always show next to reasoning_token_share."
+  - name: reasoning_token_sum
+    expr: SUM(reasoning_tokens)
+    comment: "Reasoning (internal thinking) output tokens reported by providers. NULL runs excluded."
+  - name: reasoning_token_share
+    expr: SUM(reasoning_tokens) / NULLIF(SUM(output_tokens) FILTER (WHERE reports_reasoning_tokens), 0)
+    comment: "Reasoning tokens / output tokens, ONLY over runs that report reasoning tokens (KPI-REASONING-TOKEN-SHARE). Never present as a share of all output tokens. PROXY."
+    format:
+      type: percentage
+  - name: total_token_sum
+    expr: SUM(total_tokens)
+    comment: "Total gateway tokens across runs (input + output). PROXY."
+
+# Verification 2026-12-23 (MEASURE() query vs raw SQL on tokenomics_agent_run_v, run_window = W30):
+# 493 runs; 2,752.81 USD; p50 1.11 / p90 11.10 USD; steps p50 58 / p90 156.8; 303 successful runs, 9.09 USD per successful run;
+# runaway 29 runs (5.9%), 1,381.27 USD (50.2% cost share); retry storm 0; reasoning 25 reporting runs, 34,852 / 163,056 = 21.4%.
