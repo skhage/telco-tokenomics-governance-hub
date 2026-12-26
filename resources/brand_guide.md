@@ -204,6 +204,46 @@ Added 2026-12-06. Binding for @data-analyst (S2-DASHBOARD, S4-LANDING, Genie), @
 
 The section 3 footnote row (16px, "not needed at 10 ft") does not apply to the W30 string: the window is part of the claim and must be readable at the booth.
 
+### 6.7 PROXY label and agent-run copy (task PM-DES-AGENT-RUN-COPY-20261224, decision D-AGENT-RUN-THRESHOLDS; added 2026-12-25)
+
+Binding for @data-analyst (agent-run dashboard page, Genie), @app-developer and @designer (S5 slides).
+
+PROXY: use for every agent-run figure computed on the session proxy (`claim_label = 'PROXY'` in `cdm_tmforum.tokenomics.tokenomics_agent_run_metrics`). It replaces MEASURED on those figures; never show both on one number.
+
+| Element | PROXY |
+| --- | --- |
+| Badge text | `PROXY` (uppercase, semibold, 0.04em tracking) |
+| Badge shape | Outline pill, tint #E6EEF2 fill, 2px dotted navy #1B3139 border (13.59:1 vs white), navy text (11.57:1 on tint) |
+| Icon (Lucide 1.5px, 24px) | `layers` |
+| Badge size | 20px text, 32px pill height, 12px horizontal padding (same as MEASURED) |
+| Number color | navy #1B3139 |
+| Method line | 20px slate-text, exact text: `Session proxy, Unity Gateway usage, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)` |
+| Dark canvas | Outline pill, 2px dotted #9FB3BF border, #F9F7F4 text on navy (12.71:1) |
+
+It differs from MEASURED (solid navy fill, `database`), LIVE (white fill, solid border, `activity`) and ILLUSTRATIVE (dashed amber, `sliders-horizontal`) in fill, border style and icon, so color is never the only cue.
+
+Lakeview: first word of the widget description is `PROXY:` followed by the method line. Dollar tiles add a second sentence `Subset of token spend; do not add.` Genie: start agent-run answers with "Session proxy (PROXY):".
+
+Agent-run tile copy (exact strings; tile titles at most 4 words, axis labels at most 3):
+
+| Measure | Tile title | Value display | Caption (24px slate-text) |
+| --- | --- | --- | --- |
+| run_count | Agent runs | count | Sessions, not traces |
+| cost_per_run_p50 / p90 | Cost per run | `$1.11 median · $11.10 p90` style | List price, subset of token spend |
+| cost_per_successful_run | Cost per success | $ value | All run cost / runs with no errors |
+| steps_per_run_p50 / p90 | Steps per run | `58 median · 157 p90` style | One gateway call = one step |
+| runaway_run_rate | Runaway runs | % | `Monitoring rate vs W30 baseline. Not waste.` |
+| runaway_cost_share | Spend in longest runs | % | `Cost concentration. Not savings.` |
+| retry_storm_rate | Retry storms | text `Not yet observed` (never 0%) | `Signal pending retry data` |
+| tool_calls_per_run_p50 | Tool calls per run | text `Not reported` (never 0, never bare n/a) | `Needs trace table` |
+| reasoning_token_share | Reasoning share | % plus `of N reporting runs` | `Only runs that report reasoning tokens` |
+
+Rules:
+* Banned on the agent-run page: "waste" as a heading or value label, "savings", "avoidable", "save", any annualized figure, and "ESTIMATE" (ESTIMATE is reserved for the app live-cost label, D-APP-LIVE-COST).
+* Never sum or place W30 and LIVE values in one tile (D-MV-W30-ONLY). LIVE-window aggregates use the PROXY badge with method line `Session proxy, this workspace. Since Dec 4, 2026 (UTC)`; the LIVE badge stays per-call only.
+* Text values (`Not yet observed`, `Not reported`) render at 40px or larger in slate-text #4A5D68 (6.87:1), not navy, so they cannot be read as a number.
+* The thresholds `> 240 steps or > 83M tokens` appear once, in the Runaway runs tile description.
+
 ## 7. Review protocol
 
 @designer reviews each build at sprint exit: screenshot at 1920x1080, viewed at 25% scale (simulates 10 ft), plus a deuteranopia simulation. Findings are filed as binding agent_tasks to the owning persona (@data-analyst for dashboards/Genie, @app-developer for apps, @devops for landing page) with code prefix DESIGN-FIX-.
