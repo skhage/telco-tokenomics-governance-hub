@@ -269,7 +269,7 @@ async function sendGuard(){
      <div class="metric"><div class="k">Policy</div><div class="v" style="font-size:24px">${esc(d.policy||'None triggered')}</div>
       ${d.reason?`<div class="method">${esc(d.reason)}</div>`:''}</div>
      <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s','Live: this request, Unity Gateway response',{asOf:d.as_of_utc})}</div>
-     <div class="metric"><div class="k">Response</div>${(d.response&&d.outcome!=='blocked'&&d.total_tokens!==0)?aiLabel(d.model_label||'the Optimized route'):''}<div class="response">${esc(d.response||'(no model call: blocked before the model ran)')}</div></div>`;
+     <div class="metric"><div class="k">Response</div>${(d.response&&d.outcome!=='blocked'&&d.total_tokens!==0)?aiLabel(d.model_label):''}<div class="response">${esc(d.response||'(no model call: blocked before the model ran)')}</div></div>`;
   }catch(err){out.innerHTML=guardErr(`Error: could not reach ${GUARD_SERVICE}.`);}
   finally{endBusy('gresult');}
 }
@@ -282,6 +282,8 @@ function render(d){
   const cost=d.cost_estimate_usd==null?null:centsLabel(d.cost_estimate_usd);
   const costHtml=cost?ClaimBadge('live',cost,COST_LABEL,{asOf:d.as_of_utc,title:'$'+d.cost_estimate_usd+' USD (estimate)'})
      :`<div class="v">Not shown</div><div class="method">No reference list rate for this model</div>`;
+  // CFO-Q-20261224-4: classifier is billed as endpoint uptime; the estimate covers the chat model only.
+  const clsNote=d.classifier_cost_note?`<div class="method">${esc(d.classifier_cost_note)}</div>`:'';
   // Reference rate is a published list price, not a W30 measurement, so it carries no MEASURED badge or window line.
   const rateHtml=(d.rate_in_usd_per_1m==null||d.rate_out_usd_per_1m==null)?`<div class="v">Not available</div><div class="method">No reference list rate for this model</div>`
      :`<div class="v">$${d.rate_in_usd_per_1m.toFixed(2)} in / $${d.rate_out_usd_per_1m.toFixed(2)} out</div><div class="method">per 1M tokens. ${esc(d.rate_note)}</div>`;
@@ -290,7 +292,7 @@ function render(d){
     <div class="method">${esc(d.service_label||ROUTE_SERVICE[d.mode]||'')}${d.task_type_label?` - classifier task type: ${esc(d.task_type_label)}`:''}</div></div>
    <div class="metric"><div class="k">Gateway overrode default</div><div class="v">${d.override?ICON.check+' Yes':ICON.x+' No'}</div></div>
    <div class="row">
-    <div class="metric"><div class="k">Cost (estimate)</div>${costHtml}</div>
+    <div class="metric"><div class="k">Cost (estimate)</div>${costHtml}${clsNote}</div>
      <div class="metric"><div class="k">Reference list rate</div>${rateHtml}</div>
     <div class="metric"><div class="k">Latency</div>${ClaimBadge('live',(d.latency_ms/1000).toFixed(2)+' s',src+(d.classify_ms?`, incl. classifier ${d.classify_ms} ms`:''),L)}</div>
       <div class="metric"><div class="k">Input tokens</div>${ClaimBadge('live',d.input_tokens.toLocaleString(),src,L)}</div>

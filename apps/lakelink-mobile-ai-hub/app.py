@@ -26,7 +26,9 @@ CHAT_URL = f"{HOST}/ai-gateway/mlflow/v1/chat/completions"
 CLASSIFIER_URL = f"{HOST}/serving-endpoints/lakelink-classifier/invocations"
 SCHEMA = "cdm_tmforum.tokenomics"
 
-# Chargeback attribution (S3-APP-REQUEST-TAGS, CFO-CHARGEBACK-POLICY rule 7).
+# Showback attribution by endpoint and model (S3-APP-REQUEST-TAGS). Per
+# D-CHARGEBACK-UNALLOCATED, cost-center chargeback is unallocated: there is no
+# cost-center reference, so tagged spend is 'Tagged, unresolved cost center'.
 # Only the Databricks-Ai-Gateway-Request-Tags HTTP header reaches
 # system.ai_gateway.usage.request_tags; the body usage_context does not.
 # Team alias only (never an email); matches the lakelink_team / lakelink_cost_center
@@ -50,9 +52,24 @@ TELCO_SYSTEM_PROMPT = (
 # as exposed by eval_ref_input_rate_usd_per_1m / eval_ref_output_rate_usd_per_1m in
 # cdm_tmforum.tokenomics.tokenomics_model_quality_metrics (eval_tier grain).
 # The W30 blended per-tier rate is retired for live requests.
+# CFO-Q-20261221-4: rates are KEPT AS CONSTANTS (the app has no SQL warehouse resource;
+# a startup read would add a runtime dependency and booth latency). Constants were
+# copied from the metric view on RATE_AS_OF and match it within $0.0001 per 1M.
+# Drift guard: QA-APP-RATE-DRIFT-CHECK compares TIERS to
+# MEASURE(eval_ref_input/output_rate_usd_per_1m) by eval_tier and FAILS if any tier
+# differs by more than $0.005 per 1M; on failure, update TIERS and RATE_AS_OF together.
 # Rule (4) NO SUMS: these per-request estimates are never added into a savings, spend or total.
 COST_LABEL = "ESTIMATE at REFERENCE list rate (not billed cost)"
-RATE_NOTE = "Published Foundation Model API list rate, input and output priced separately"
+# CFO-Q-20261224-4: the task classifier (lakelink-classifier) is a custom serving endpoint
+# billed by endpoint uptime (system.billing COMPUTE_TIME, the disclosed Custom model serving
+# line per D-CT-DISCLOSED-LINE), not per token. It has no reference list rate, so it is NEVER
+# priced per request here ($0 or per-token would be wrong). cost_estimate_usd covers the chat
+# model call only; Optimized responses carry this note so the booth says so explicitly.
+CLASSIFIER_COST_NOTE = ("Task classifier call not included: billed as endpoint uptime "
+                        "(Custom model serving), not per request")
+RATE_AS_OF = "2026-12-24"
+RATE_NOTE = (f"Published Foundation Model API list rate as of {RATE_AS_OF}, "
+             "input and output priced separately")
 TIERS = {
     "frontier": {"service": f"{SCHEMA}.lakelink-frontier", "label": "Frontier",
                  "model": "GPT-5 (system.ai)", "in_usd_per_1m": 1.25, "out_usd_per_1m": 10.00},
@@ -97,6 +114,28 @@ ENTITY_WORDS = {
 # DES-APP-GUARD-BLOCK-COPY-20261218 #6 / D-LABEL-DIM-STANDARD: classifier task type labels.
 TASK_TYPE_LABELS = {"classification": "Classification", "telco": "Telco", "general": "General", "complex": "Complex"}
 BLOCKED_REASON_DEFAULT = "Unity Gateway blocked this prompt before any model ran."
+# DES-APP-GUARD-AI-LABEL-MODEL-20261219: the Guardrails AI-generated label names the model,
+# not the route. Map the gateway's served_model id to a display label; never render raw ids.
+# Ordered: more specific patterns first (gpt-5-1 before gpt-5). D-OPT-ROUTE-REPOINT: frontier
+# leg is databricks-gpt-5-1.
+SERVED_MODEL_LABELS = [
+    ("llama-3.3-70b", "Llama 3.3 70B (open weight)"),
+    ("llama_v3_3_70b", "Llama 3.3 70B (open weight)"),
+    ("llama-3.1-8b", "WirelessGPT on Llama 3.1 8B"),
+    ("llama_v3_1_8b", "WirelessGPT on Llama 3.1 8B"),
+    ("gpt-5-1", "GPT-5.1 (frontier)"),
+    ("gpt-5.1", "GPT-5.1 (frontier)"),
+    ("gpt-5", "GPT-5 (frontier)"),
+]
+
+
+def _served_model_label(served):
+    """Display label for a served model id, or None (UI then says 'an AI model')."""
+    s = (served or "").lower()
+    for pat, label in SERVED_MODEL_LABELS:
+        if pat in s:
+            return label
+    return None
 
 
 def _policy_from_text(text: str):
@@ -222,6 +261,7 @@ def route(req: RouteRequest):
         "input_tokens": inp, "output_tokens": out,
         "latency_ms": latency_ms + classify_ms, "classify_ms": classify_ms,
         "cost_estimate_usd": cost, "cost_label": COST_LABEL,
+        "classifier_cost_note": CLASSIFIER_COST_NOTE if task_type is not None else None,
         "rate_in_usd_per_1m": rin, "rate_out_usd_per_1m": rout, "rate_note": RATE_NOTE,
         "response": (data.get("choices") or [{}])[0].get("message", {}).get("content", ""),
         "as_of_utc": _as_of_utc(),
@@ -277,7 +317,9 @@ def guardrails(req: GuardRequest):
     return {"scenario": req.scenario, "prompt": prompt, "service": GUARDED_ROUTE, "outcome": outcome,
             "policy": POLICY_LABELS.get(policy) if policy else None, "policy_id": policy, "reason": reason,
             "response": content, "total_tokens": total_tokens, "latency_ms": latency_ms,
-            "served_model": data.get("model", ""), "as_of_utc": _as_of_utc()}
+            "served_model": data.get("model", ""),
+            "model_label": _served_model_label(data.get("model")) if outcome != "blocked" else None,
+            "as_of_utc": _as_of_utc()}
 
 
 if __name__ == "__main__":
