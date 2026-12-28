@@ -129,13 +129,24 @@ SERVED_MODEL_LABELS = [
 ]
 
 
-def _served_model_label(served):
-    """Display label for a served model id, or None (UI then says 'an AI model')."""
+# DES-APP-GUARD-AI-LABEL-FRONTIER-20261227: on the frontier leg the gateway returns the route
+# name in 'model'; fall back to the x-databricks-ai-gateway-served-destination header.
+SERVED_DESTINATION_HEADER = "x-databricks-ai-gateway-served-destination"
+SERVED_DESTINATION_LABELS = {
+    "open": "Llama 3.3 70B (open weight)",
+    "telco": "WirelessGPT on Llama 3.1 8B",
+    "frontier": "GPT-5.1 (frontier)",  # D-OPT-ROUTE-REPOINT
+}
+
+
+def _served_model_label(served, destination=None):
+    """Display label for a served model id (model field first, then served-destination
+    header), or None (UI then says 'an AI model'). Never returns raw ids or keys."""
     s = (served or "").lower()
     for pat, label in SERVED_MODEL_LABELS:
         if pat in s:
             return label
-    return None
+    return SERVED_DESTINATION_LABELS.get((destination or "").strip().lower())
 
 
 def _policy_from_text(text: str):
@@ -318,7 +329,8 @@ def guardrails(req: GuardRequest):
             "policy": POLICY_LABELS.get(policy) if policy else None, "policy_id": policy, "reason": reason,
             "response": content, "total_tokens": total_tokens, "latency_ms": latency_ms,
             "served_model": data.get("model", ""),
-            "model_label": _served_model_label(data.get("model")) if outcome != "blocked" else None,
+            "model_label": (_served_model_label(data.get("model"), r.headers.get(SERVED_DESTINATION_HEADER))
+                            if outcome != "blocked" else None),
             "as_of_utc": _as_of_utc()}
 
 
