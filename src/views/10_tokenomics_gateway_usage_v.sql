@@ -16,9 +16,9 @@ CREATE OR REPLACE VIEW ${catalog}.${schema}.tokenomics_gateway_usage_v (
   api_type COMMENT 'API surface called (chat, completions, embeddings, responses, etc.).',
   requester_key COMMENT 'Pseudonymous requester (PR-1): telco-builders see a salted hash key user-/sp-xxxxxxxx; everyone else sees Lakelink Mobile user/service.',
   requester_type COMMENT 'USER or SERVICE_PRINCIPAL.',
-  request_tags COMMENT 'Request tags filtered to Lakelink Mobile keys only (PR-3): lakelink_team, lakelink_app, lakelink_use_case, demo.',
-  endpoint_tags COMMENT 'Endpoint tags filtered to telco_project only (PR-6).',
-  service_tags COMMENT 'Service tags filtered to telco_project only (PR-6).',
+  request_tags COMMENT 'Request tags filtered to Lakelink Mobile keys only (PR-3): lakelink_team, lakelink_app, lakelink_use_case, demo, plus team and cost_center for showback attribution.',
+  endpoint_tags COMMENT 'Endpoint tags filtered to telco_project, lakelink_team and lakelink_cost_center (PR-6, D-FALLBACK-TAG-KEYS).',
+  service_tags COMMENT 'Service tags filtered to telco_project, lakelink_team and lakelink_cost_center (PR-6, D-FALLBACK-TAG-KEYS).',
   status_code COMMENT 'HTTP status returned to the caller.',
   is_error COMMENT 'TRUE when status_code >= 400.',
   latency_ms COMMENT 'End-to-end latency in milliseconds.',
@@ -32,7 +32,7 @@ CREATE OR REPLACE VIEW ${catalog}.${schema}.tokenomics_gateway_usage_v (
   routing_attempts COMMENT 'Routing attempts (priority, action, aliased destination, status, error, latency) for fallback/traffic-split evidence.',
   service_policy_results COMMENT 'Service policy (guardrail) decisions: name, phase, decision.',
   auth_mode COMMENT 'Authentication mode used by the caller.')
-COMMENT 'Lakelink Mobile Tokenomics Hub: masked request-level view over built-in system.ai_gateway.usage for workspace ${workspace_id} only. Applies privacy rules PR-1..PR-6 (resources/privacy_rules.md); drops ip_address, user_agent, url, creator/created_by, rate-limit principals, source_details and other ids. Real usage only, no synthetic rows. Owner @data-engineer (S1-USAGE-VIEWS).'
+COMMENT 'Lakelink Mobile Tokenomics Hub: masked request-level view over built-in system.ai_gateway.usage for workspace ${workspace_id} only. Applies privacy rules PR-1..PR-6 (resources/privacy_rules.md); drops ip_address, user_agent, url, creator/created_by, rate-limit principals, source_details and other ids. Real usage only, no synthetic rows. Owner @data-engineer (S1-USAGE-VIEWS). [telco_project=tokenomics_governance_hub]'
 WITH SCHEMA COMPENSATION
 AS SELECT
   u.request_id,
@@ -48,9 +48,13 @@ AS SELECT
   u.api_type,
   ${catalog}.${schema}.tokenomics_mask_requester(u.requester, u.requester_type) AS requester_key,
   u.requester_type,
-  ${catalog}.${schema}.tokenomics_safe_request_tags(u.request_tags) AS request_tags,
-  map_filter(u.endpoint_tags, (k, v) -> k = 'telco_project') AS endpoint_tags,
-  map_filter(u.service_tags, (k, v) -> k = 'telco_project') AS service_tags,
+  -- Tag keys kept for showback attribution (D-FALLBACK-TAG-KEYS); synced from live UC definition 2026-12-29 (CFO-Q-20261228-3).
+  map_concat(
+    ${catalog}.${schema}.tokenomics_safe_request_tags(u.request_tags),
+    map_filter(u.request_tags, (k, v) -> k IN ('team', 'cost_center'))
+  ) AS request_tags,
+  map_filter(u.endpoint_tags, (k, v) -> k IN ('telco_project', 'lakelink_team', 'lakelink_cost_center')) AS endpoint_tags,
+  map_filter(u.service_tags,  (k, v) -> k IN ('telco_project', 'lakelink_team', 'lakelink_cost_center')) AS service_tags,
   u.status_code,
   u.status_code >= 400 AS is_error,
   u.latency_ms,
