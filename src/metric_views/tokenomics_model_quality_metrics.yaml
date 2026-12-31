@@ -1,6 +1,7 @@
 # Lakelink Mobile AI Tokenomics Hub - metric view cdm_tmforum.tokenomics.tokenomics_model_quality_metrics
 # Created by @doc-sme (S1-DOC-MV-QUALITY, 2026-12-08) with:
 #   CREATE OR REPLACE VIEW cdm_tmforum.tokenomics.tokenomics_model_quality_metrics WITH METRICS LANGUAGE YAML AS $$ <this file> $$
+# Updated 2026-12-20 by @doc-sme (CFO-Q-20261208-1): REFERENCE list-rate eval cost for frontier/open/telco; applied with ALTER VIEW ... AS $$ <this file> $$ to keep grants.
 # Placeholders (S1-DEVOPS-W30-PARAM): ${booth_window_start}=2026-11-04, ${booth_window_end}=2026-12-04. Substitute before CREATE.
 version: 1.1
 comment: >-
@@ -11,10 +12,15 @@ comment: >-
   of MLflow experiment 'Lakelink Model Comparison' (id 1540606843592252, runs FINISHED 2026-12-06, mlflow.genai.evaluate) read
   from built-in system.mlflow.runs_latest and system.mlflow.run_metrics_history, one row per eval tier x benchmark. Eval
   measures are point-in-time benchmark results, not W30 traffic; booth latency/error figures filter in_booth_window_w30 = true
-  (D-BOOTH-WINDOW, MEASURED per D-SCALE-CLAIMS). Eval cost is frontier only; open and telco tiers are UNPRICED (no defensible
-  W30 rate), so no cost-ratio claim. Booth wording follows D-S2-EXIT-CRITERIA (WirelessGPT matches frontier on ticket triage at
+  (D-BOOTH-WINDOW, MEASURED per D-SCALE-CLAIMS). REFERENCE eval cost (D-LIST-RATE-SOURCE, CFO-Q-20261208-1): frontier, open and
+  telco are priced at published Databricks Foundation Model pay-per-token DBU rates x system.billing.list_prices USD/DBU (AWS
+  us-east-1 Enterprise, 0.07): frontier GPT-5/5.1 17.857 in / 142.857 out DBU per 1M (SKU ENTERPRISE_OPENAI_MODEL_SERVING); open
+  Llama 3.3 70B 7.143 / 21.429 and telco Llama 3.1 8B 2.143 / 6.429 DBU per 1M (SKU ENTERPRISE_SERVERLESS_REAL_TIME_INFERENCE_US_EAST_N_VIRGINIA).
+  MLflow logs only total tokens per task, so cost is a low-high bound (all tokens at input rate / all at output rate); input and
+  output rates are never blended. Classifier = custom CPU endpoint, No list rate. Booth wording follows D-S2-EXIT-CRITERIA (WirelessGPT matches frontier on ticket triage at
   lower latency; frontier wins network troubleshooting; open matches frontier on summarization). No synthetic data (directive 10).
-  Sources: Databricks docs AI Gateway usage tracking, MLflow system tables, MLflow GenAI evaluation; FinOps Foundation FinOps for AI
+  Sources: Databricks pricing pages https://www.databricks.com/product/pricing/foundation-model-serving and
+  https://www.databricks.com/product/pricing/proprietary-foundation-model-serving (retrieved 2026-12-20); Databricks docs AI Gateway usage tracking, MLflow system tables, MLflow GenAI evaluation; FinOps Foundation FinOps for AI
   (https://www.finops.org/framework/technology-categories/ai/). Owner @doc-sme (S1-DOC-MV-QUALITY).
   [telco_project=tokenomics_governance_hub]
 source: |-
@@ -53,8 +59,17 @@ source: |-
              max(metric_value) FILTER (WHERE metric = 'tokens_per_task') AS tokens_per_task,
              max(metric_value) FILTER (WHERE metric = 'cost_per_task') AS cost_per_task_usd,
              max(metric_value) FILTER (WHERE metric = 'routing_accuracy') AS routing_accuracy
-      FROM m GROUP BY eval_tier, benchmark)
-    SELECT * FROM g UNION ALL SELECT * FROM e
+      FROM m GROUP BY eval_tier, benchmark),
+    r AS (
+      SELECT t.rate_tier, t.dbu_in_per_1m * p.usd_per_dbu AS ref_in_usd_per_1m, t.dbu_out_per_1m * p.usd_per_dbu AS ref_out_usd_per_1m
+      FROM (VALUES ('frontier', 17.857D, 142.857D, 'ENTERPRISE_OPENAI_MODEL_SERVING'),
+                   ('open', 7.143D, 21.429D, 'ENTERPRISE_SERVERLESS_REAL_TIME_INFERENCE_US_EAST_N_VIRGINIA'),
+                   ('telco', 2.143D, 6.429D, 'ENTERPRISE_SERVERLESS_REAL_TIME_INFERENCE_US_EAST_N_VIRGINIA')) AS t(rate_tier, dbu_in_per_1m, dbu_out_per_1m, sku_name)
+      JOIN (SELECT sku_name, CAST(pricing.default AS DOUBLE) AS usd_per_dbu FROM system.billing.list_prices
+            WHERE cloud = 'AWS' AND currency_code = 'USD' AND usage_unit = 'DBU' AND price_end_time IS NULL) p ON p.sku_name = t.sku_name)
+    SELECT g.*, CAST(NULL AS DOUBLE) AS ref_in_usd_per_1m, CAST(NULL AS DOUBLE) AS ref_out_usd_per_1m FROM g
+    UNION ALL
+    SELECT e.*, r.ref_in_usd_per_1m, r.ref_out_usd_per_1m FROM e LEFT JOIN r ON r.rate_tier = e.eval_tier
 dimensions:
   - name: measurement_source
     expr: measurement_source
@@ -155,7 +170,7 @@ measures:
     comment: Mean input + output tokens per benchmark task.
   - name: eval_cost_per_task_usd
     expr: AVG(cost_per_task_usd) FILTER (WHERE measurement_source = 'mlflow_eval')
-    comment: KPI-COST-PER-TASK. List-price USD per benchmark task, frontier tier only (W30 databricks-gpt-5 rate 0.002872 USD/1K tokens from tokenomics_showback_v). NULL = UNPRICED tier (open, telco, classifier).
+    comment: KPI-COST-PER-TASK (legacy MEASURED-rate figure). USD per benchmark task logged by MLflow for the frontier tier only, at the W30 effective databricks-gpt-5 showback rate 0.002872 USD/1K tokens ($0.64 / 221,611 tokens, thin sample). Use eval_ref_cost_per_task_low_usd / _high_usd to compare tiers on one list-price basis.
     format:
       type: currency
       currency_code: USD
@@ -171,6 +186,34 @@ measures:
       decimal_places:
         type: max
         places: 5
+  - name: eval_ref_input_rate_usd_per_1m
+    expr: AVG(ref_in_usd_per_1m) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: REFERENCE list USD per 1M input tokens for the model behind the eval tier = published FMAPI DBU rate x list_prices USD/DBU (D-LIST-RATE-SOURCE). Frontier GPT-5/5.1 1.25, open Llama 3.3 70B 0.50, telco Llama 3.1 8B 0.15. NULL = No list rate (classifier). Exact at eval_tier grain.
+    format: {type: currency, currency_code: USD, decimal_places: {type: max, places: 4}}
+    synonyms: [input token list rate]
+  - name: eval_ref_output_rate_usd_per_1m
+    expr: AVG(ref_out_usd_per_1m) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: REFERENCE list USD per 1M output tokens (published FMAPI DBU rate x list_prices USD/DBU). Frontier 10.00, open 1.50, telco 0.45. Kept separate from the input rate, never blended. NULL = No list rate (classifier).
+    format: {type: currency, currency_code: USD, decimal_places: {type: max, places: 4}}
+    synonyms: [output token list rate]
+  - name: eval_ref_cost_per_task_low_usd
+    expr: AVG(tokens_per_task * ref_in_usd_per_1m / 1e6) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: KPI-COST-PER-TASK REFERENCE lower bound. USD per benchmark task if every token were billed at the input list rate (MLflow logs total tokens only, no input/output split). True list cost lies between low and high. Exact at eval_tier x benchmark grain. NULL = No list rate (classifier).
+    format: {type: currency, currency_code: USD, decimal_places: {type: max, places: 6}}
+    synonyms: [cost per task low]
+  - name: eval_ref_cost_per_task_high_usd
+    expr: AVG(tokens_per_task * ref_out_usd_per_1m / 1e6) FILTER (WHERE measurement_source = 'mlflow_eval')
+    comment: KPI-COST-PER-TASK REFERENCE upper bound. USD per benchmark task if every token were billed at the output list rate. Exact at eval_tier x benchmark grain. NULL = No list rate (classifier).
+    format: {type: currency, currency_code: USD, decimal_places: {type: max, places: 6}}
+    synonyms: [cost per task high]
+  - name: eval_ref_cost_per_successful_outcome_low_usd
+    expr: SUM(tokens_per_task * ref_in_usd_per_1m / 1e6) FILTER (WHERE measurement_source = 'mlflow_eval') / NULLIF(SUM(accuracy) FILTER (WHERE measurement_source = 'mlflow_eval' AND ref_in_usd_per_1m IS NOT NULL), 0)
+    comment: KPI-COST-PER-SUCCESSFUL-OUTCOME REFERENCE lower bound = low cost per task / accuracy. NULL when accuracy is 0 (no successful outcome, e.g. telco network troubleshooting) or no list rate. Exact at eval_tier x benchmark grain.
+    format: {type: currency, currency_code: USD, decimal_places: {type: max, places: 6}}
+  - name: eval_ref_cost_per_successful_outcome_high_usd
+    expr: SUM(tokens_per_task * ref_out_usd_per_1m / 1e6) FILTER (WHERE measurement_source = 'mlflow_eval') / NULLIF(SUM(accuracy) FILTER (WHERE measurement_source = 'mlflow_eval' AND ref_out_usd_per_1m IS NOT NULL), 0)
+    comment: KPI-COST-PER-SUCCESSFUL-OUTCOME REFERENCE upper bound = high cost per task / accuracy. NULL when accuracy is 0 or no list rate. Exact at eval_tier x benchmark grain.
+    format: {type: currency, currency_code: USD, decimal_places: {type: max, places: 6}}
   - name: classifier_routing_accuracy
     expr: AVG(routing_accuracy) FILTER (WHERE measurement_source = 'mlflow_eval')
     comment: Share of benchmark prompts the lakelink-classifier routed to the expected tier (S1-GATEWAY-ROUTES map). Exact at benchmark grain; overall 0.643 is the run-level figure over 28 prompts.

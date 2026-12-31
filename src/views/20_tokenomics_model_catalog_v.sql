@@ -15,7 +15,7 @@ CREATE OR REPLACE VIEW ${catalog}.${schema}.tokenomics_model_catalog_v (
   total_tokens_30d COMMENT 'Total tokens in the last 30 days.',
   avg_tokens_per_request_30d COMMENT 'total_tokens_30d / requests_30d.',
   error_rate_30d COMMENT 'Share of last-30-day requests with status_code >= 400.')
-COMMENT 'Lakelink Mobile Tokenomics Hub: model catalog derived from real Unity Gateway traffic (workspace ${workspace_id}) via tokenomics_gateway_usage_v. Replaces the synthetic tokenomics.models seed. Model tier (frontier/open/telco/ML) is owned by @doc-sme in the model-tier KPI definition and is not hard-coded here. Owner @data-engineer (S1-USAGE-VIEWS).'
+COMMENT 'Lakelink Mobile Tokenomics Hub: model catalog derived from real Unity Gateway traffic (workspace ${workspace_id}) via tokenomics_gateway_usage_v. Replaces the synthetic tokenomics.models seed. Model tier (frontier/open/telco/ML) is owned by @doc-sme in the model-tier KPI definition and is not hard-coded here. Owner @data-engineer (S1-USAGE-VIEWS). [telco_project=tokenomics_governance_hub]'
 WITH SCHEMA COMPENSATION
 AS SELECT
   destination_model,

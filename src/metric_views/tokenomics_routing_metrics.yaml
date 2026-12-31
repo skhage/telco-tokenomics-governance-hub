@@ -3,7 +3,11 @@
 #   CREATE OR REPLACE VIEW cdm_tmforum.tokenomics.tokenomics_routing_metrics WITH METRICS LANGUAGE YAML AS $$ <this file> $$
 # Booth figures: filter in_booth_window_w30 = true (D-BOOTH-WINDOW). All figures are MEASURED (D-SCALE-CLAIMS).
 # Placeholders (S1-DEVOPS-W30-PARAM): ${booth_window_start}=2026-11-04, ${booth_window_end}=2026-12-04 (bundle variables, D-BOOTH-WINDOW). Substitute before CREATE.
-# Booth savings figure = routing_savings_usd (quality-gated). savings_upper_bound_usd is NOT a booth figure (CFO-Q-20261204-1).
+# Booth savings figure = routing_savings_usd (quality-gated, $0 until S2-MLFLOW-EXP evidence exists).
+# 2026-12-24 (@doc-sme, CFO-Q-20261212-2): savings_upper_bound_usd and savings_upper_bound_annualized_usd REMOVED (applied with ALTER VIEW to keep grants and tags).
+# Annualization method: ILLUSTRATIVE straight-line run rate = W30 value x 365/30 (no growth, seasonality or adoption ramp).
+# 2026-12-25 (@doc-sme, CFO-Q-20261221-2): ROUTING BASIS label added (applied with ALTER VIEW). The view uses no classifier (v2 or v3) and no task_type;
+#   tokenomics_w30_usage_agg has no prompt text or task_type column, and W30 predates classifier v3, so a v3 re-run on W30 is not possible.
 version: 1.1
 comment: >-
   Lakelink Mobile AI Tokenomics Hub - KPI family Waste and routing opportunity (KPI-ROUTING-SAVINGS-OPPORTUNITY,
@@ -15,8 +19,10 @@ comment: >-
   Each request falls in exactly one waste_category (precedence error_retry > oversized_context > frontier_short_answer >
   low_cache_reuse > frontier_other > no_waste_signal; thresholds from S1-WASTE-SIGNALS). Savings: quality-gated savings
   count only requests with quality evidence (MLflow eval, S2-MLFLOW-EXP) and are $0 until that evidence exists; the
-  ungated upper bound is not a booth figure. Booth figures filter in_booth_window_w30 = true (D-BOOTH-WINDOW) and are
-  MEASURED (D-SCALE-CLAIMS); annualized = W30 x 365/30. Model tier = model-name rule v1 (S1-DOC-KPI-CLAIM-LABELS).
+  ungated savings upper bound was removed 2026-12-24 (CFO-Q-20261212-2) and is not served. ROUTING BASIS: classifier-independent. No classifier (v2 or v3) and no task_type is used; optimized cost = the same tokens at the Llama 3.3 70B W30 effective rate,
+  applied to frontier-tier (model-name rule v1) non-error requests with quality evidence. Not a v2 or v3 routed-savings figure (CFO-Q-20261221-2).
+  The v2 vs v3 28-prompt comparison (95.1% vs 76.8% savings vs default, CFO-Q-20261217-3) is a REFERENCE sample, not served here. Booth figures filter in_booth_window_w30 = true (D-BOOTH-WINDOW) and are
+  MEASURED (D-SCALE-CLAIMS); annualized = ILLUSTRATIVE straight-line run rate W30 x 365/30. Model tier = model-name rule v1 (S1-DOC-KPI-CLAIM-LABELS).
   Sources: FinOps Foundation FinOps for AI (https://www.finops.org/framework/technology-categories/ai/); Databricks AI Gateway
   usage tracking and billing system tables docs. Owner @doc-sme (S1-DOC-MV-ROUTING). [telco_project=tokenomics_governance_hub]
 source: |-
@@ -152,18 +158,9 @@ measures:
       decimal_places:
         type: exact
         places: 2
-  - name: savings_upper_bound_usd
-    expr: SUM(GREATEST(allocated_token_cost_usd - reference_model_cost_usd, 0)) FILTER (WHERE model_tier = 'frontier' AND waste_category <> 'error_retry')
-    comment: Ungated upper bound - frontier allocated TOKEN cost minus the same tokens at the Llama 3.3 70B W30 effective rate (TOKEN + COMPUTE_TIME / gateway tokens), floored at 0 per endpoint-day. Assumes every frontier request could move with no quality loss; NOT a booth figure (CFO-Q-20261204-1).
-    format:
-      type: currency
-      currency_code: USD
-      decimal_places:
-        type: exact
-        places: 2
   - name: routing_savings_usd
     expr: COALESCE(SUM(GREATEST(allocated_token_cost_usd - reference_model_cost_usd, 0)) FILTER (WHERE model_tier = 'frontier' AND waste_category <> 'error_retry' AND has_quality_evidence), 0)
-    comment: KPI-ROUTING-SAVINGS-OPPORTUNITY. Quality-gated savings - same formula as savings_upper_bound_usd but only for requests with quality evidence; $0 until S2-MLFLOW-EXP provides it. MEASURED with W30 filter.
+    comment: "KPI-ROUTING-SAVINGS-OPPORTUNITY. Quality-gated savings: for frontier-tier, non-error requests that have quality evidence, allocated FOUNDATION_MODEL TOKEN list cost minus the same tokens at the Llama 3.3 70B W30 effective rate (TOKEN + COMPUTE_TIME / gateway tokens), floored at 0 per endpoint-day. has_quality_evidence is FALSE for every row until S2-MLFLOW-EXP evidence exists, so this is $0. MEASURED, filter in_booth_window_w30 = true. The ungated upper bound was removed 2026-12-24 (CFO-Q-20261212-2). ROUTING BASIS: classifier-independent. No classifier (v2 or v3) and no task_type is used; optimized cost = the same tokens at the Llama 3.3 70B W30 effective rate, applied to frontier-tier (model-name rule v1) non-error requests with quality evidence. Not a v2 or v3 routed-savings figure (CFO-Q-20261221-2)."
     synonyms: [routing savings, savings opportunity]
     format:
       type: currency
@@ -173,16 +170,7 @@ measures:
         places: 2
   - name: routing_savings_annualized_usd
     expr: MEASURE(routing_savings_usd) * 365.0 / 30
-    comment: routing_savings_usd x 365/30. Valid only with in_booth_window_w30 = true (D-SCALE-CLAIMS method).
-    format:
-      type: currency
-      currency_code: USD
-      decimal_places:
-        type: exact
-        places: 2
-  - name: savings_upper_bound_annualized_usd
-    expr: MEASURE(savings_upper_bound_usd) * 365.0 / 30
-    comment: savings_upper_bound_usd x 365/30. Valid only with in_booth_window_w30 = true; not a booth figure.
+    comment: "ILLUSTRATIVE annualized run rate: routing_savings_usd for W30 [2026-11-04, 2026-12-04) UTC x 365/30 (straight-line, no growth, seasonality or adoption ramp). Valid only with in_booth_window_w30 = true (D-SCALE-CLAIMS, D-BOOTH-WINDOW). $0 while quality-gated savings are $0 (CFO-Q-20261212-2). Same routing basis as routing_savings_usd: classifier-independent, not v2 or v3."
     format:
       type: currency
       currency_code: USD

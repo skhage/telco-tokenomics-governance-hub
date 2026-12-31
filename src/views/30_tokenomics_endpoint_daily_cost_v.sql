@@ -14,7 +14,7 @@ CREATE OR REPLACE VIEW ${catalog}.${schema}.tokenomics_endpoint_daily_cost_v (
   usage_quantity COMMENT 'Summed billed quantity for the day.',
   list_price_usd COMMENT 'List price per unit (system.billing.list_prices pricing.default) effective on the usage date.',
   list_cost_usd COMMENT 'usage_quantity x list_price_usd. List price, not negotiated price.')
-COMMENT 'Lakelink Mobile Tokenomics Hub: daily list-price cost per serving endpoint from built-in system.billing.usage x system.billing.list_prices, workspace ${workspace_id}, products MODEL_SERVING and AI_GATEWAY. Endpoint names aliased per PR-2; no identities. Real spend only. Owner @data-engineer (S1-USAGE-VIEWS).'
+COMMENT 'Lakelink Mobile Tokenomics Hub: daily list-price cost per serving endpoint from built-in system.billing.usage x system.billing.list_prices, workspace ${workspace_id}, products MODEL_SERVING and AI_GATEWAY. Endpoint names aliased per PR-2; no identities. Real spend only. Owner @data-engineer (S1-USAGE-VIEWS). [telco_project=tokenomics_governance_hub]'
 WITH SCHEMA COMPENSATION
 AS SELECT
   b.usage_date,

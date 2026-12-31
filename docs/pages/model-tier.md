@@ -1,7 +1,7 @@
 <!--
 DRAFT Discover Page (status: drafted in Lakebase knowledge_assets, asset_code PAGE-MODEL-TIER)
-Owner role: @doc-sme | Task: S1-DOC-PAGES-CORE | Drafted: 2026-12-04 | Revised: 2026-12-10 (S1-DOC-KPI-CLAIM-LABELS, final tier list v1)
-Target domain: Lakelink Mobile (root) -- NOT YET CREATED (decision D-DOMAIN). Create as DRAFT once the domain exists.
+Owner role: @doc-sme | Task: S1-DOC-PAGES-CORE | Drafted: 2026-12-04 | Revised: 2026-12-10 (S1-DOC-KPI-CLAIM-LABELS, final tier list v1); 2026-12-29 (PM-DOC-FRONTIER-1056-20261211, 10.56% under rule v1; live DRAFT Page 11dd192c-9402-45f9-9101-2e5e08c1c7d3 in domain Lakelink Wireless)
+Target domain: Lakelink Wireless (domains/b7f5ab5c-2ba3-44ac-a3b5-5457c3c38b1b, D-DOMAIN amended 2026-12-11; label-only exception, content says Lakelink Mobile). Page created as DRAFT; this file is the source draft.
 -->
 
 # Model tier
@@ -24,7 +24,7 @@ The telco-specialized and conventional ML tiers in the project plan map to Lakel
 
 ## Business use
 
-Tiering shows how much traffic and token volume sits on frontier models and which work could move to a cheaper tier. MEASURED W30: Nov 4 - Dec 3, 2026 (UTC); model requests, excl. MCP tool calls (decision D-SCALE-CLAIMS, amended 2026-12-07): frontier models were 10.57% of model requests (56,205 / 531,666) but 72.5% of tokens (6.36B / 8.77B). The story is token concentration, not request share. Under the final tier list (moving gpt-5-nano and gpt-5-4-mini out of frontier) the request share becomes 10.56% and the token share stays 72.5%; booth surfaces switch only after @pm amends D-SCALE-CLAIMS.
+Tiering shows how much traffic and token volume sits on frontier models and which work could move to a cheaper tier. MEASURED W30: Nov 4 - Dec 3, 2026 (UTC); model requests, excl. MCP tool calls (decision D-SCALE-CLAIMS, amended 2026-12-11, model tier rule v1): frontier models were 10.56% of model requests (56,161 / 531,666) but 72.5% of tokens (6.36B / 8.77B). The story is token concentration, not request share.
 
 ## How it is measured
 

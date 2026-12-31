@@ -1,12 +1,39 @@
 {
   "datasets": [
     {
+      "name": "showback_coverage",
+      "displayName": "Showback coverage of Workspace AI serving spend W30 (tokenomics_spend_metrics + tokenomics_w30_showback_snapshot)",
+      "queryLines": [
+        "WITH h AS (SELECT MEASURE(all_serving_spend_usd) AS headline_usd FROM cdm_tmforum.tokenomics.tokenomics_spend_metrics WHERE in_booth_window_w30 AND record_type = 'billing'),\n",
+        "s AS (SELECT sum(cost_usd) AS showback_usd FROM cdm_tmforum.tokenomics.tokenomics_w30_showback_snapshot WHERE usage_date >= DATE'2026-11-04' AND usage_date < DATE'2026-12-04')\n",
+        "SELECT h.headline_usd, s.showback_usd, h.headline_usd - s.showback_usd AS not_in_showback_usd, s.showback_usd / h.headline_usd AS coverage_share\n",
+        "FROM h CROSS JOIN s"
+      ]
+    },
+    {
+      "name": "showback_concentration",
+      "displayName": "Showback owner concentration W30 (tokenomics_w30_showback_snapshot)",
+      "queryLines": [
+        "WITH a AS (\n",
+        "  SELECT owner_key, sum(cost_usd) AS cost_usd\n",
+        "  FROM cdm_tmforum.tokenomics.tokenomics_w30_showback_snapshot\n",
+        "  WHERE usage_date >= DATE'2026-11-04' AND usage_date < DATE'2026-12-04' AND bucket = 'Allocated'\n",
+        "  GROUP BY owner_key),\n",
+        "r AS (SELECT owner_key, cost_usd, row_number() OVER (ORDER BY cost_usd DESC) AS rk FROM a)\n",
+        "SELECT count(*) AS allocated_owners, sum(cost_usd) AS allocated_usd,\n",
+        "       sum(CASE WHEN rk = 1 THEN cost_usd END) AS top_owner_usd,\n",
+        "       sum(CASE WHEN rk > 1 THEN cost_usd END) AS allocated_ex_top_usd,\n",
+        "       sum(CASE WHEN rk = 1 THEN cost_usd END) / sum(cost_usd) AS top_owner_share\n",
+        "FROM r"
+      ]
+    },
+    {
       "name": "showback",
-      "displayName": "Showback buckets W30 (tokenomics_showback_v)",
+      "displayName": "Showback buckets W30 (tokenomics_w30_showback_snapshot)",
       "queryLines": [
         "WITH s AS (\n",
         "  SELECT bucket, usage_type, owner_key, requests, total_tokens, cost_usd\n",
-        "  FROM cdm_tmforum.tokenomics.tokenomics_showback_v\n",
+        "  FROM cdm_tmforum.tokenomics.tokenomics_w30_showback_snapshot\n",
         "  WHERE usage_date >= DATE'2026-11-04' AND usage_date < DATE'2026-12-04'),\n",
         "b AS (SELECT * FROM VALUES ('Allocated','TOKEN',1),('Unallocated','TOKEN',2),('Unattributed','TOKEN',3),('Unpriced','TOKEN',4),('Compute time (own line)','COMPUTE_TIME',5) AS t(bucket, usage_type, bucket_order))\n",
         "SELECT COALESCE(b.bucket_order, 6) AS bucket_order, bucket, usage_type, s.owner_key,\n",
@@ -21,7 +48,7 @@
     },
     {
       "name": "spend_breakdown",
-      "displayName": "Total AI serving spend breakdown W30 (tokenomics_spend_metrics)",
+      "displayName": "Workspace AI serving spend breakdown W30 (tokenomics_spend_metrics)",
       "queryLines": [
         "SELECT CASE serving_type WHEN 'FOUNDATION_MODEL' THEN 1 WHEN 'MODEL' THEN 2 WHEN 'GPU_MODEL' THEN 3 WHEN 'FEATURE' THEN 4 ELSE 5 END AS line_order,\n",
         "       CASE serving_type WHEN 'FOUNDATION_MODEL' THEN 'Foundation Model (pay-per-token)' WHEN 'MODEL' THEN 'Custom model serving' WHEN 'GPU_MODEL' THEN 'GPU model serving' WHEN 'FEATURE' THEN 'Feature serving' ELSE 'AI Gateway (network bytes)' END AS spend_line,\n",
@@ -73,7 +100,7 @@
       "name": "gov_outcomes",
       "displayName": "Governance request outcomes W30",
       "queryLines": [
-        "SELECT event_date, service_label, governance_outcome,\n",
+        "SELECT event_date, governance_outcome,\n",
         "       CASE governance_outcome WHEN 'ALLOWED' THEN 'Allowed' WHEN 'RATE_LIMITED' THEN 'Rate limited' WHEN 'SERVER_ERROR' THEN 'Server error' WHEN 'CLIENT_ERROR' THEN 'Client error' WHEN 'PERMISSION_DENIED' THEN 'Permission denied' ELSE 'Other' END AS outcome_label,\n",
         "       requests, total_tokens\n",
         "FROM cdm_tmforum.tokenomics.tokenomics_gov_request_outcomes_v\n",
@@ -90,11 +117,25 @@
     },
     {
       "name": "live",
-      "displayName": "Live gateway traffic (last 5 min)",
+      "displayName": "Live gateway calls (latest 8, last 60 min)",
       "queryLines": [
-        "SELECT event_time, destination_model AS model_name, api_type, status_code, total_tokens, latency_ms\n",
+        "SELECT event_time, date_format(event_time, 'HH:mm:ss') AS time_utc,\n",
+        "       CASE WHEN service_type = 'MCP_SERVICE' THEN 'MCP tool call' WHEN service_type = 'MODEL_SERVICE' OR total_tokens IS NOT NULL THEN 'Model call' ELSE 'Other call' END AS call_type,\n",
+        "       status_code,\n",
+        "       COALESCE(format_number(total_tokens, 0), '-') AS total_tokens,\n",
+        "       COALESCE(concat(format_number(latency_ms / 1000.0, 1), ' s'), '-') AS latency_s\n",
         "FROM cdm_tmforum.tokenomics.tokenomics_gateway_usage_v\n",
-        "WHERE event_time >= current_timestamp() - INTERVAL 5 MINUTES"
+        "WHERE event_time >= current_timestamp() - INTERVAL 60 MINUTES\n",
+        "ORDER BY event_time DESC\n",
+        "LIMIT 8"
+      ]
+    },
+    {
+      "name": "gov_kpis",
+      "displayName": "Governance KPIs (tokenomics_governance_metrics)",
+      "queryLines": [
+        "-- Lakelink Mobile governance KPIs (@doc-sme metric view tokenomics_governance_metrics)\n",
+        "SELECT * FROM cdm_tmforum.tokenomics.tokenomics_governance_metrics"
       ]
     }
   ],
@@ -737,13 +778,13 @@
               "frame": {
                 "title": "Under 1 cent per model inference",
                 "showTitle": true,
-                "description": "MEASURED: system.billing list price / model requests, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "description": "MEASURED: system.billing list price / model requests (excludes MCP tool calls), this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {
                 "value": {
                   "fieldName": "v",
-                  "displayName": "Cost per inference",
+                  "displayName": "Cost per model request",
                   "format": {
                     "type": "number-currency",
                     "currencyCode": "USD",
@@ -1211,6 +1252,234 @@
             "width": 6,
             "height": 8
           }
+        },
+        {
+          "widget": {
+            "name": "kpi_gov_policy",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "gov_kpis",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "MEASURE(`policy_violation_rate`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`in_booth_window_w30` IN (true)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Policy violations: 0.0% of requests",
+                "showTitle": true,
+                "description": "MEASURED: system.ai_gateway.usage + gateway config, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Policy violation rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_gov_denied",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "gov_kpis",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "MEASURE(`permission_denied_rate`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`in_booth_window_w30` IN (true)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Permission denied: <0.01% of requests",
+                "showTitle": true,
+                "description": "MEASURED: system.ai_gateway.usage + gateway config, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Permission denied rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 11,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_gov_ratelimited",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "gov_kpis",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "MEASURE(`rate_limited_rate`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`in_booth_window_w30` IN (true)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Rate limited: 1.3% of requests",
+                "showTitle": true,
+                "description": "MEASURED: system.ai_gateway.usage + gateway config, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC). 429s may include upstream provider throttling",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Rate limited rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_gov_guardrail",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "gov_kpis",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "MEASURE(`guardrail_coverage_rate`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`in_booth_window_w30` IN (true)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Guardrails on 9 of 61 services (14.8%)",
+                "showTitle": true,
+                "description": "MEASURED: system.ai_gateway.usage + gateway config, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Guardrail coverage",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 11,
+            "width": 3,
+            "height": 4
+          }
         }
       ],
       "pageType": "PAGE_TYPE_CANVAS",
@@ -1226,7 +1495,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "# Lakelink Mobile AI FinOps Command Center\n",
-                "### LIVE: last 5 minutes, this workspace. Not part of W30 (live tile excluded from W30 figures)"
+                "### LIVE: latest gateway calls, last 60 min, this workspace"
               ]
             }
           },
@@ -1242,7 +1511,7 @@
             "name": "live_note",
             "multilineTextboxSpec": {
               "lines": [
-                "## Live: traffic appears within about 1 hour of a call"
+                "### New calls appear within a few minutes. An empty table means no calls in the last 60 min."
               ]
             }
           },
@@ -1263,12 +1532,12 @@
                   "datasetName": "live",
                   "fields": [
                     {
-                      "name": "event_time",
-                      "expression": "`event_time`"
+                      "name": "time_utc",
+                      "expression": "`time_utc`"
                     },
                     {
-                      "name": "model_name",
-                      "expression": "`model_name`"
+                      "name": "call_type",
+                      "expression": "`call_type`"
                     },
                     {
                       "name": "status_code",
@@ -1279,8 +1548,8 @@
                       "expression": "`total_tokens`"
                     },
                     {
-                      "name": "latency_ms",
-                      "expression": "`latency_ms`"
+                      "name": "latency_s",
+                      "expression": "`latency_s`"
                     }
                   ],
                   "disaggregated": true
@@ -1291,20 +1560,20 @@
               "version": 2,
               "widgetType": "table",
               "frame": {
-                "title": "Live inference",
+                "title": "Live gateway calls",
                 "showTitle": true,
-                "description": "MEASURED: Live, last 5 min",
+                "description": "LIVE: latest gateway calls, last 60 min, this workspace",
                 "showDescription": true
               },
               "encodings": {
                 "columns": [
                   {
-                    "fieldName": "event_time",
-                    "displayName": "Time"
+                    "fieldName": "time_utc",
+                    "displayName": "Time (UTC)"
                   },
                   {
-                    "fieldName": "model_name",
-                    "displayName": "Model"
+                    "fieldName": "call_type",
+                    "displayName": "Call type"
                   },
                   {
                     "fieldName": "status_code",
@@ -1315,8 +1584,8 @@
                     "displayName": "Tokens"
                   },
                   {
-                    "fieldName": "latency_ms",
-                    "displayName": "Latency ms"
+                    "fieldName": "latency_s",
+                    "displayName": "Latency"
                   }
                 ]
               },
@@ -1340,6 +1609,254 @@
       "name": "showback",
       "displayName": "Showback",
       "layout": [
+        {
+          "widget": {
+            "name": "showback_coverage_note",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Showback covers $5,115.42 of $8,734.12 (58.6%)\n",
+                "Showback assigns Foundation Model (pay-per-token) spend only: Allocated $2,907.43 + Unattributed $266.96 + Unpriced $0.00 + Compute time (own line) $1,941.03 = $5,115.42. **Not in showback: $3,618.70** (Custom model serving $2,582.91, GPU model serving $1,024.87, Feature serving $6.11, AI Gateway network bytes $4.81). $5,115.42 + $3,618.70 = $8,734.12, the Workspace AI serving spend headline (MEASURE(all_serving_spend_usd), tokenomics_spend_metrics). MEASURED. W30: Nov 4 - Dec 3, 2026 (UTC)"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 21,
+            "width": 6,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "showback_coverage_share",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "showback_coverage",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "SUM(`coverage_share`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Showback coverage",
+                "showTitle": true,
+                "description": "MEASURED: Showback total / Workspace AI serving spend ($8,734.12). W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Showback coverage",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 21,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "showback_not_in",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "showback_coverage",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "SUM(`not_in_showback_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Not in showback",
+                "showTitle": true,
+                "description": "MEASURED: custom, GPU and feature serving plus AI Gateway bytes; not charged to any owner. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Not in showback",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 21,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "showback_concentration_note",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Owner concentration: one owner holds 94% of Allocated cost\n",
+                "W30 Allocated cost is held by 32 masked owners. The top owner (masked key user-556891c5) is 94.3% of it. **INFERRED, not tagged:** 99.8% of that owner's model tokens use the Anthropic Messages API over OAuth, alongside Slack, Calendar, sandbox and web search MCP calls on 22 days. That is the pattern of one builder's coding-agent tooling, not a Lakelink Mobile business workload. It is not the scheduled agent-swarm identity. Showback rule 5 concentration disclosure. Foundation Model spend and the Showback total are unchanged."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "showback_alloc_all",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "showback_concentration",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "SUM(`allocated_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Allocated, all owners",
+                "showTitle": true,
+                "description": "MEASURED: Allocated bucket, 32 masked owners. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Allocated, all owners",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 17,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "showback_alloc_ex_top",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "showback_concentration",
+                  "fields": [
+                    {
+                      "name": "v",
+                      "expression": "SUM(`allocated_ex_top_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Allocated, without top owner",
+                "showTitle": true,
+                "description": "MEASURED: Allocated minus the top masked owner (inferred builder coding-agent traffic). W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "v",
+                  "displayName": "Allocated, without top owner",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 17,
+            "width": 3,
+            "height": 4
+          }
+        },
         {
           "widget": {
             "name": "spend_breakdown_bar",
@@ -1370,9 +1887,9 @@
               "version": 3,
               "widgetType": "bar",
               "frame": {
-                "title": "Total AI serving spend: 5 lines",
+                "title": "Workspace AI serving spend: 5 lines",
                 "showTitle": true,
-                "description": "MEASURED: system.billing list price, this workspace. W30: Nov 4 - Dec 3, 2026 (UTC). Lines add to Total AI serving spend",
+                "description": "MEASURED W30: Nov 4 - Dec 3, 2026 (UTC); list prices, all serving in this demo workspace. Lines add to Workspace AI serving spend",
                 "showDescription": true
               },
               "encodings": {
@@ -1453,15 +1970,15 @@
               "version": 2,
               "widgetType": "counter",
               "frame": {
-                "title": "Total AI serving spend",
+                "title": "Workspace AI serving spend",
                 "showTitle": true,
-                "description": "MEASURED: system.billing list price, all serving lines (breakdown beside), this workspace. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "description": "MEASURED W30: Nov 4 - Dec 3, 2026 (UTC); list prices, all serving in this demo workspace. All serving lines (breakdown beside).",
                 "showDescription": true
               },
               "encodings": {
                 "value": {
                   "fieldName": "v",
-                  "displayName": "Total AI serving spend",
+                  "displayName": "Workspace AI serving spend",
                   "format": {
                     "type": "number-currency",
                     "currencyCode": "USD",
@@ -1585,7 +2102,7 @@
               "frame": {
                 "title": "Foundation Model spend (pay-per-token)",
                 "showTitle": true,
-                "description": "MEASURED: total_ai_spend_usd, tokenomics_spend_metrics. 1 of 5 lines in Total AI serving spend ($8,734.12). Must equal Showback total. W30: Nov 4 - Dec 3, 2026 (UTC)",
+                "description": "MEASURED: total_ai_spend_usd, tokenomics_spend_metrics. 1 of 5 lines in Workspace AI serving spend ($8,734.12). Must equal Showback total. W30: Nov 4 - Dec 3, 2026 (UTC)",
                 "showDescription": true
               },
               "encodings": {

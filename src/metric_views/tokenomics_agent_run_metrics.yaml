@@ -131,7 +131,18 @@ measures:
   - name: total_token_sum
     expr: SUM(total_tokens)
     comment: "Total gateway tokens across runs (input + output). PROXY."
+  - name: avg_tokens_per_run
+    expr: MEASURE(total_token_sum) / NULLIF(MEASURE(run_count), 0)
+    comment: "Mean gateway tokens per run (KPI-AGENT-SESSIONS tokens per session; X1-DOC-PAGE-SESSION-PROXY). One run = one client_session_id session on the proxy. PROXY, never MEASURED."
+  - name: avg_cost_per_run
+    expr: MEASURE(total_list_cost_usd) / NULLIF(MEASURE(run_count), 0)
+    comment: "Mean list-price USD per run (KPI-AGENT-SESSIONS cost per session). SUBSET OF TOKEN SPEND, PROXY: never add to Foundation Model spend. Show next to cost_per_run_p50/p90 because the distribution is skewed."
+    format:
+      type: currency
+      currency_code: USD
 
 # Verification 2026-12-23 (MEASURE() query vs raw SQL on tokenomics_agent_run_v, run_window = W30):
 # 493 runs; 2,752.81 USD; p50 1.11 / p90 11.10 USD; steps p50 58 / p90 156.8; 303 successful runs, 9.09 USD per successful run;
 # runaway 29 runs (5.9%), 1,381.27 USD (50.2% cost share); retry storm 0; reasoning 25 reporting runs, 34,852 / 163,056 = 21.4%.
+# 2026-12-28 (X1-DOC-PAGE-SESSION-PROXY): added avg_tokens_per_run and avg_cost_per_run via ALTER VIEW (keeps grants and tag).
+# MEASURE() vs raw SQL, W30: 493 runs, 79.89 requests/run (39,385 usage rows), 16,683,076 tokens/run (8,224,756,675 total), 5.58 USD/run (2,752.81 USD).
